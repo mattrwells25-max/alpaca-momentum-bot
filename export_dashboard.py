@@ -94,7 +94,7 @@ def daily_rows(timestamps, equity, pl, plpc, trips: list[dict], fills: list[dict
         counts[d] = counts.get(d, 0) + 1
     rows = []
     for ts, eq, p, pc in zip(timestamps or [], equity or [], pl or [], plpc or []):
-        if eq is None:
+        if eq is None or (not rows and not eq):  # skip days before the account existed
             continue
         d = dt.datetime.fromtimestamp(ts, ET).date().isoformat()
         rows.append({"date": d, "equity": _f(eq, 2), "pnl": _f(p, 2),
