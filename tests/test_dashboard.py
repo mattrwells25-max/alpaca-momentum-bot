@@ -1,6 +1,9 @@
 import datetime as dt
+import sys
+from pathlib import Path
 
-import export_dashboard as ed
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import export_dashboard as ed  # noqa: E402
 
 
 def fill(sym, side, qty, px, t):
