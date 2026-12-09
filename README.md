@@ -28,6 +28,16 @@ if any of them fail.
    The log shows what it would buy and why, without placing orders.
 3. That's it. The schedule takes over from there.
 
+## Dashboard data
+
+`export_dashboard.py` is a read-only export (it never places or cancels orders). The
+`dashboard-data` workflow runs it hourly in market hours and after the close, and writes
+`data.json` to the `dashboard-data` branch: account, equity history, daily P&L, positions,
+orders, fills, closed trades, momentum scores and an options screener. The Astra
+dashboard reads that file. Screener settings can go under a `dashboard:` key in
+`config.yaml` (`screener_symbols`, `screener_max_dte`, `screener_strike_band_pct`,
+`screener_per_symbol`).
+
 ## Controls
 
 | To... | Do this |
