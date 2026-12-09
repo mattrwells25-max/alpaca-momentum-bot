@@ -22,7 +22,7 @@ def sym(strike, cp="C", day=TODAY):
 
 def run(c, **kw):
     a = dict(kill=False, market_open=True, mins_since_open=45, mins_to_close=345, position=None,
-             open_orders=[], entered_today=False, bankroll=50.0, signal=True,
+             open_orders=[], entered_today=False, bankroll=50.0, signal="call",
              contract=(sym(690), 0.25))
     a.update(kw)
     return ob.decide_options(c, **a)
@@ -50,7 +50,7 @@ def test_buys_one_contract(c):
 
 
 def test_no_entry_without_signal(c):
-    assert run(c, signal=False)["action"] == "none"
+    assert run(c, signal=None)["action"] == "none"
 
 
 def test_one_trade_per_day(c):
@@ -125,3 +125,28 @@ def test_expired_unsold_counts_as_loss():
               "transaction_time": "2026-12-07T15:10:00Z"}]
     r = ob.option_pnl(fills, TODAY)
     assert r["trades"] == 1 and r["realized_pnl"] == -20.0
+
+
+def test_pick_put_contract(c):
+    quotes = {sym(684, "P"): (0.22, 0.27), sym(682, "P"): (0.10, 0.12), sym(686, "P"): (1.0, 1.1),
+              sym(688, "C"): (0.2, 0.25), sym(670, "P"): (0.05, 0.06)}  # 670 too far OTM
+    assert ob.pick_contract(c, 685.0, quotes, TODAY, "P") == (sym(684, "P"), 0.27)
+
+
+def test_buys_put_on_down_signal(c):
+    d = run(c, signal="put", contract=(sym(684, "P"), 0.27))
+    assert d["action"] == "buy" and d["symbol"] == sym(684, "P")
+
+
+def test_pnl_split_calls_and_puts():
+    d7 = dt.date(2026, 12, 7)
+    fills = [
+        {"symbol": sym(690, day=d7), "side": "buy", "qty": "1", "price": "0.20", "transaction_time": "2026-12-07T15:00:00Z"},
+        {"symbol": sym(690, day=d7), "side": "sell", "qty": "1", "price": "0.30", "transaction_time": "2026-12-07T16:00:00Z"},
+        {"symbol": sym(680, "P", d7), "side": "buy", "qty": "1", "price": "0.25", "transaction_time": "2026-12-07T15:00:00Z"},
+        {"symbol": sym(680, "P", d7), "side": "sell", "qty": "1", "price": "0.05", "transaction_time": "2026-12-07T19:00:00Z"},
+    ]
+    r = ob.option_pnl(fills, TODAY)
+    assert r["calls"]["realized_pnl"] == 10.0 and r["calls"]["win_rate"] == 100.0
+    assert r["puts"]["realized_pnl"] == -20.0 and r["puts"]["wins"] == 0
+    assert r["realized_pnl"] == -10.0

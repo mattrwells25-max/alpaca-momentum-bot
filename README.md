@@ -4,7 +4,7 @@ Splits a small budget 50/50 on Alpaca:
 
 - **Stocks ($50, `bot.py`):** 12-1 month momentum in large-cap US stocks, weekly rebalance.
 - **Options ($50, `options_bot.py`):** each morning, if SPY is up on the day, buys one
-  out-of-the-money SPY call expiring that day for $0.05 to $0.30 ($5 to $30). It sells at
+  out-of-the-money SPY call expiring that day (or a put if SPY is down on the day) for $0.05 to $0.30 ($5 to $30). It sells at
   +50% or -50%, and always by 3:30pm ET. It buys only, never writes options, and stops
   once its $50 is used up. Every run's log has a P&L summary with win rate and realized
   P&L, under Actions > options > any run > Summary. **Paper trading by default.** See the docstring at the top of `bot.py` for the

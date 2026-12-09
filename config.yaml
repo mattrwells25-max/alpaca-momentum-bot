@@ -63,9 +63,10 @@ guardrails:
   max_orders_per_run: 10
   min_order: 1             # Alpaca's minimum for fractional orders
 
-# Same-day SPY call buying (options_bot.py). Buys only; never writes options.
+# Same-day SPY call/put buying (options_bot.py). Buys only; never writes options.
 options:
   enabled: true
+  puts_enabled: true       # buy a put instead when SPY is below its open and yesterday's close
   budget: 50               # stops once losses leave less than one contract's cost
   underlying: SPY
   max_premium: 0.30        # $30 per contract at most
