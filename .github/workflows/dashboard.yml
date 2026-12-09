@@ -8,7 +8,7 @@ on:
     - cron: "30 21 * * 1-5"      # after the close, for the day's final numbers
   workflow_dispatch:
   push:
-    paths: [export_dashboard.py, .github/workflows/dashboard.yml]
+    paths: [export_dashboard.py, tests/test_dashboard.py, .github/workflows/dashboard.yml]
 
 concurrency: dashboard-data
 
