@@ -1,0 +1,43 @@
+name: options
+
+on:
+  schedule:
+    # Every 15 min, 13:00-21:59 UTC on weekdays. Covers market hours in both
+    # winter and summer time; the bot checks Alpaca's clock and idles otherwise.
+    - cron: "*/15 13-21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Decide but place no orders"
+        type: boolean
+        default: true
+
+concurrency: options   # never two runs at once
+
+jobs:
+  options:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      BOT_KILL_SWITCH: ${{ vars.BOT_KILL_SWITCH }}
+      ALPACA_ALLOW_LIVE: ${{ vars.ALPACA_ALLOW_LIVE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: pytest -q tests/test_options.py   # no trading if the safety tests fail
+      - name: Run options bot
+        run: |
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="--dry-run"; fi
+          python options_bot.py $ARGS
+      - name: P&L report
+        if: always()
+        run: |
+          echo '## Options paper results' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          python options_bot.py --report-only >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

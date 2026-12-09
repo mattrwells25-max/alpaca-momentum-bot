@@ -64,7 +64,7 @@ def test_stock_below_sma_excluded(cfg):
 def test_first_buy_splits_budget(cfg):
     d = run(cfg)
     assert d["action"] == "trade" and d["sells"] == []
-    assert d["buys"] == {s: 20.0 for s in ["AAPL", "MSFT", "NVDA", "AMZN", "META"]}
+    assert d["buys"] == {s: 10.0 for s in ["AAPL", "MSFT", "NVDA", "AMZN", "META"]}
 
 
 def test_capital_cap_with_big_paper_account(cfg):

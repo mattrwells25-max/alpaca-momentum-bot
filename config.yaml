@@ -5,7 +5,7 @@ kill_switch: false     # true = cancel open orders and trade nothing
 kill_switch_liquidate: false   # with kill_switch, also sell every position
 
 strategy:
-  top_n: 5               # hold the 5 strongest stocks, about $20 each on a $100 budget
+  top_n: 5               # hold the 5 strongest stocks, about $10 each on a $50 budget
   lookback_days: 252     # ~12 months of trading days
   skip_days: 21          # ignore the most recent month (short-term reversals)
   sma_days: 200          # must trade above the 200-day average
@@ -54,10 +54,27 @@ strategy:
     - MCD
 
 guardrails:
-  max_capital: 100         # the most the bot will ever have invested, in dollars
+  max_capital: 50          # the most the stock half will ever have invested, in dollars
   max_position_pct: 25     # no single stock above 25% of max_capital
   daily_loss_limit_pct: 4  # no buys on a day the bot's holdings are down 4%+
   stop_loss_pct: 15        # sell any stock that falls 15% below what it cost
   equity_floor: 60         # if the whole account drops below $60, sell all and stop
+                           # (only bites once the account itself is ~$100)
   max_orders_per_run: 10
   min_order: 1             # Alpaca's minimum for fractional orders
+
+# Same-day SPY call buying (options_bot.py). Buys only; never writes options.
+options:
+  enabled: true
+  budget: 50               # stops once losses leave less than one contract's cost
+  underlying: SPY
+  max_premium: 0.30        # $30 per contract at most
+  min_premium: 0.05        # skip near-zero lottery tickets
+  max_spread_pct: 40       # skip contracts with a wide bid/ask spread
+  max_otm_pct: 2           # strike at most 2% above SPY's price
+  entry_after_open_min: 30 # entry window: 10:00 to 12:00 ET
+  entry_until_open_min: 150
+  profit_target_pct: 50    # sell when the call is up 50%
+  stop_loss_pct: 50        # sell when it's down 50%
+  close_before_close_min: 30   # always out by 3:30pm ET, never held to expiry
+  cancel_unfilled_after_min: 15

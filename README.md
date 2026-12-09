@@ -1,12 +1,21 @@
-# Alpaca momentum bot
+# Alpaca momentum + options bot
 
-Trades a small budget (default $100) in large-cap US stocks on Alpaca, using 12-1 month
-momentum. **Paper trading by default.** See the docstring at the top of `bot.py` for the
+Splits a small budget 50/50 on Alpaca:
+
+- **Stocks ($50, `bot.py`):** 12-1 month momentum in large-cap US stocks, weekly rebalance.
+- **Options ($50, `options_bot.py`):** each morning, if SPY is up on the day, buys one
+  out-of-the-money SPY call expiring that day for $0.05 to $0.30 ($5 to $30). It sells at
+  +50% or -50%, and always by 3:30pm ET. It buys only, never writes options, and stops
+  once its $50 is used up. Every run's log has a P&L summary with win rate and realized
+  P&L, under Actions > options > any run > Summary. **Paper trading by default.** See the docstring at the top of `bot.py` for the
 full strategy and guardrails; every setting lives in `config.yaml`.
 
 ## Where it runs
 
-GitHub Actions in a private repo, every weekday at 15:30 UTC (`.github/workflows/trade.yml`).
+GitHub Actions in a private repo. Stocks run every weekday at 15:30 UTC
+(`.github/workflows/trade.yml`). Options run every 15 minutes in market hours
+(`.github/workflows/options.yml`). GitHub's schedule can be late by 5 to 15 minutes, which
+matters for 0DTE options, so exits can be slower than intended.
 It's free, runs whether or not your computer is on, keeps your keys in encrypted repo
 secrets, and keeps a log of every run. The safety tests run first, and the bot won't trade
 if any of them fail.
@@ -42,6 +51,11 @@ ALPACA_API_KEY=... ALPACA_SECRET_KEY=... python bot.py --dry-run --force-rebalan
 ```
 
 ## Caveats
+
+- Same-day calls priced under $0.30 are far out of the money and usually expire worthless.
+  The strategy needs its occasional big winners to pay for the many small losses. Judge it
+  by the logged win rate and P&L over at least a month of paper trades before risking money.
+- Options quotes use Alpaca's free "indicative" feed, which is delayed and approximate.
 
 - Momentum works on average over long periods but has sharp losing streaks; nothing here
   predicts returns. With ~$100, per-trade results will be noisy.

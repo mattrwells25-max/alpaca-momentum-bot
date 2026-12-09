@@ -1,0 +1,324 @@
+"""Same-day (0DTE) SPY call bot for Alpaca, with guardrails. Paper trading by default.
+
+Runs every ~15 minutes during market hours. On each run it does at most one of:
+  * Close everything if the market closes within `close_before_close_min` minutes.
+  * Cancel a buy order that hasn't filled after `cancel_unfilled_after_min`.
+  * Stop-loss: sell the call if its bid falls `stop_loss_pct` below the entry price.
+  * Place the profit-target sell (a limit order at entry + `profit_target_pct`).
+  * Enter: once a day, in the entry window, if SPY is above both today's open and
+    yesterday's close, buy ONE out-of-the-money call expiring today whose ask is
+    between `min_premium` and `max_premium`.
+
+Guardrails: one contract, one trade a day, buys only (never writes options), never
+held into the close, and it stops trading options once its own budget
+(`budget` + realized option P&L) can't cover a contract. Same live-money lock and
+kill switch as bot.py.
+
+Run:  python options_bot.py [--config config.yaml] [--dry-run]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+import bot as stock_bot
+
+OCC = re.compile(r"^([A-Z.]{1,6})(\d{6})([CP])(\d{8})$")
+
+
+def parse_occ(symbol: str):
+    """'SPY261209C00690000' -> ('SPY', date(2026,12,9), 'C', 690.0), or None."""
+    m = OCC.match(symbol)
+    if not m:
+        return None
+    root, ymd, cp, strike = m.groups()
+    return root, dt.datetime.strptime(ymd, "%y%m%d").date(), cp, int(strike) / 1000
+
+
+def is_option(symbol: str) -> bool:
+    return parse_occ(symbol) is not None
+
+
+@dataclass
+class OptConfig:
+    enabled: bool
+    budget: float
+    underlying: str
+    max_premium: float
+    min_premium: float
+    max_spread_pct: float
+    max_otm_pct: float
+    entry_after_open_min: int
+    entry_until_open_min: int
+    profit_target_pct: float
+    stop_loss_pct: float
+    close_before_close_min: int
+    cancel_unfilled_after_min: int
+
+    @staticmethod
+    def load(path) -> "OptConfig":
+        o = yaml.safe_load(Path(path).read_text())["options"]
+        c = OptConfig(
+            enabled=bool(o.get("enabled", True)), budget=float(o["budget"]),
+            underlying=o.get("underlying", "SPY").upper(),
+            max_premium=float(o["max_premium"]), min_premium=float(o.get("min_premium", 0.05)),
+            max_spread_pct=float(o.get("max_spread_pct", 40)),
+            max_otm_pct=float(o.get("max_otm_pct", 2)),
+            entry_after_open_min=int(o.get("entry_after_open_min", 30)),
+            entry_until_open_min=int(o.get("entry_until_open_min", 150)),
+            profit_target_pct=float(o["profit_target_pct"]),
+            stop_loss_pct=float(o["stop_loss_pct"]),
+            close_before_close_min=int(o.get("close_before_close_min", 30)),
+            cancel_unfilled_after_min=int(o.get("cancel_unfilled_after_min", 15)),
+        )
+        if c.max_premium * 100 > c.budget:
+            raise ValueError("options budget can't cover one contract at max_premium")
+        return c
+
+
+# ---------------------------------------------------------------- logic ----
+
+def pick_contract(c: OptConfig, spot: float, quotes: dict[str, tuple[float, float]],
+                  today: dt.date) -> tuple[str, float] | None:
+    """quotes: OCC symbol -> (bid, ask). Returns (symbol, ask) or None.
+
+    Picks the out-of-the-money call expiring today with the highest ask that is
+    still within the premium range: the one closest to the money we can afford.
+    """
+    best = None
+    for sym, (bid, ask) in quotes.items():
+        p = parse_occ(sym)
+        if not p or p[0] != c.underlying or p[1] != today or p[2] != "C":
+            continue
+        strike = p[3]
+        if strike <= spot or strike > spot * (1 + c.max_otm_pct / 100):
+            continue
+        if not (c.min_premium <= ask <= c.max_premium) or bid <= 0:
+            continue
+        if (ask - bid) / ask * 100 > c.max_spread_pct:
+            continue
+        if best is None or ask > best[1]:
+            best = (sym, ask)
+    return best
+
+
+def decide_options(c: OptConfig, *, kill: bool, market_open: bool, mins_since_open: float,
+                   mins_to_close: float, position: dict | None, open_orders: list[dict],
+                   entered_today: bool, bankroll: float, signal: bool,
+                   contract: tuple[str, float] | None) -> dict:
+    """Pure decision. position: {"symbol","qty","entry","bid"}; open_orders: [{"id","side","age_min"}].
+    Returns {"action", "reason", ...details}."""
+    if not market_open:
+        return {"action": "none", "reason": "market is closed"}
+    buys = [o for o in open_orders if o["side"] == "buy"]
+    sells = [o for o in open_orders if o["side"] == "sell"]
+
+    if kill or not c.enabled or mins_to_close <= c.close_before_close_min:
+        why = ("kill switch is on" if kill else "options are disabled" if not c.enabled
+               else f"market closes in {mins_to_close:.0f} min")
+        if position or open_orders:
+            return {"action": "exit_all", "reason": why + ": closing out",
+                    "cancel": [o["id"] for o in open_orders]}
+        return {"action": "none", "reason": why}
+
+    if buys and buys[0]["age_min"] >= c.cancel_unfilled_after_min:
+        return {"action": "cancel", "reason": "buy order didn't fill in time",
+                "cancel": [o["id"] for o in buys]}
+
+    if position:
+        stop = position["entry"] * (1 - c.stop_loss_pct / 100)
+        if position["bid"] <= stop:
+            return {"action": "stop", "reason": f"bid ${position['bid']:.2f} hit stop ${stop:.2f}",
+                    "cancel": [o["id"] for o in sells], "symbol": position["symbol"]}
+        if not sells:
+            target = round(position["entry"] * (1 + c.profit_target_pct / 100) + 1e-9, 2)
+            return {"action": "place_target", "reason": f"profit target ${target:.2f}",
+                    "symbol": position["symbol"], "qty": position["qty"], "limit": target}
+        return {"action": "hold", "reason": "waiting for target, stop or close"}
+
+    if buys:
+        return {"action": "hold", "reason": "buy order pending"}
+    if entered_today:
+        return {"action": "none", "reason": "already traded today"}
+    if not (c.entry_after_open_min <= mins_since_open <= c.entry_until_open_min):
+        return {"action": "none", "reason": "outside the entry window"}
+    if not signal:
+        return {"action": "none", "reason": f"no signal: {c.underlying} isn't above its open and yesterday's close"}
+    if contract is None:
+        return {"action": "none", "reason": f"no call expiring today between ${c.min_premium} and ${c.max_premium}"}
+    sym, ask = contract
+    if ask * 100 > bankroll:
+        return {"action": "none", "reason": f"options budget left (${bankroll:.2f}) can't cover a contract"}
+    return {"action": "buy", "reason": f"buying 1 {sym} at ${ask:.2f}", "symbol": sym, "limit": ask}
+
+
+def option_pnl(fills: list[dict], today: dt.date) -> dict:
+    """Summarise round trips from Alpaca FILL activities for option symbols."""
+    by_sym: dict[str, dict] = {}
+    for f in fills:
+        sym = f["symbol"]
+        if not is_option(sym):
+            continue
+        r = by_sym.setdefault(sym, {"bought": 0.0, "sold": 0.0, "qb": 0.0, "qs": 0.0,
+                                    "date": str(f.get("transaction_time", ""))[:10]})
+        amt = float(f["qty"]) * float(f["price"]) * 100
+        if f["side"] == "buy":
+            r["bought"] += amt; r["qb"] += float(f["qty"])
+        else:
+            r["sold"] += amt; r["qs"] += float(f["qty"])
+    trades = []
+    for sym, r in sorted(by_sym.items(), key=lambda kv: kv[1]["date"]):
+        closed = r["qs"] >= r["qb"]
+        expired = not closed and parse_occ(sym)[1] < today
+        if closed or expired:  # expired unsold = total loss
+            trades.append({"date": r["date"], "symbol": sym, "cost": round(r["bought"], 2),
+                           "proceeds": round(r["sold"], 2), "pnl": round(r["sold"] - r["bought"], 2)})
+    open_cost = sum(r["bought"] - r["sold"] for s, r in by_sym.items()
+                    if r["qs"] < r["qb"] and parse_occ(s)[1] >= today)
+    wins = [t for t in trades if t["pnl"] > 0]
+    realized = sum(t["pnl"] for t in trades)
+    return {"trades": len(trades), "wins": len(wins),
+            "win_rate": round(len(wins) / len(trades) * 100, 1) if trades else None,
+            "realized_pnl": round(realized, 2), "open_cost": round(open_cost, 2),
+            "best": max((t["pnl"] for t in trades), default=None),
+            "worst": min((t["pnl"] for t in trades), default=None),
+            "history": trades[-20:]}
+
+
+# ---------------------------------------------------------------- broker ---
+
+def fetch_fills(client) -> list[dict]:
+    out, token = [], None
+    for _ in range(20):
+        params = {"page_size": 100, "direction": "desc"}
+        if token:
+            params["page_token"] = token
+        page = client.get("/account/activities/FILL", params) or []
+        out += page
+        if len(page) < 100:
+            break
+        token = page[-1]["id"]
+    return out
+
+
+def main(argv=None) -> int:
+    from alpaca.data.enums import DataFeed, OptionsFeed
+    from alpaca.data.historical import StockHistoricalDataClient
+    from alpaca.data.historical.option import OptionHistoricalDataClient
+    from alpaca.data.requests import OptionChainRequest, StockSnapshotRequest
+    from alpaca.trading.enums import ContractType, OrderSide, QueryOrderStatus, TimeInForce
+    from alpaca.trading.requests import GetOrdersRequest, LimitOrderRequest, MarketOrderRequest
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--report-only", action="store_true", help="print P&L and exit")
+    args = ap.parse_args(argv)
+
+    scfg = stock_bot.Config.load(args.config)
+    c = OptConfig.load(args.config)
+    client = stock_bot.make_client(scfg)  # enforces the live-money lock
+    kill = stock_bot.kill_switch_on(scfg, Path(args.config).resolve().parent)
+
+    clock = client.get_clock()
+    now = clock.timestamp
+    today = now.astimezone(ZoneInfo("America/New_York")).date()
+    pnl = option_pnl(fetch_fills(client), today)
+    bankroll = c.budget + pnl["realized_pnl"] - pnl["open_cost"]
+    if args.report_only:
+        level = getattr(client.get_account(), "options_trading_level", None)
+        print(json.dumps({"options_trading_level": level, "options_report": pnl,
+                          "bankroll_left": round(bankroll, 2)}, indent=2, default=str))
+        return 0
+
+    mins_to_close = (clock.next_close - now).total_seconds() / 60
+    # Regular session is 6.5h (390 min); early-close days just shorten the end.
+    mins_since_open = 390 - mins_to_close if clock.is_open else -1
+
+    pos = None
+    for p in client.get_all_positions():
+        if is_option(p.symbol) and float(p.qty) > 0:
+            pos = {"symbol": p.symbol, "qty": int(float(p.qty)),
+                   "entry": float(p.avg_entry_price), "bid": float(p.current_price)}
+    orders = client.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN, limit=50))
+    open_orders = [{"id": str(o.id), "side": str(o.side.value),
+                    "age_min": (now - o.submitted_at).total_seconds() / 60}
+                   for o in orders if is_option(o.symbol)]
+    day_orders = client.get_orders(GetOrdersRequest(
+        status=QueryOrderStatus.ALL, limit=50,
+        after=dt.datetime.combine(today, dt.time(), tzinfo=dt.timezone.utc)))
+    entered_today = any((o.client_order_id or "").startswith(f"opt-buy-{today}") and
+                        float(o.filled_qty or 0) > 0 for o in day_orders)
+
+    signal, contract, spot, quotes = False, None, None, {}
+    in_window = c.entry_after_open_min <= mins_since_open <= c.entry_until_open_min
+    if clock.is_open and pos is None and not entered_today and in_window and not kill:
+        keys = stock_bot.keys()
+        snap = StockHistoricalDataClient(*keys).get_stock_snapshot(
+            StockSnapshotRequest(symbol_or_symbols=c.underlying, feed=DataFeed.IEX))[c.underlying]
+        spot = float(snap.latest_trade.price)
+        signal = spot > float(snap.daily_bar.open) and spot > float(snap.previous_daily_bar.close)
+        if signal:
+            chain = OptionHistoricalDataClient(*keys).get_option_chain(OptionChainRequest(
+                underlying_symbol=c.underlying, type=ContractType.CALL, expiration_date=today,
+                strike_price_gte=spot, strike_price_lte=spot * (1 + c.max_otm_pct / 100),
+                feed=OptionsFeed.INDICATIVE))
+            quotes = {s: (float(q.latest_quote.bid_price), float(q.latest_quote.ask_price))
+                      for s, q in chain.items() if q.latest_quote}
+            contract = pick_contract(c, spot, quotes, today)
+    if pos:  # use a live bid for the stop check
+        try:
+            q = OptionHistoricalDataClient(*stock_bot.keys()).get_option_chain(OptionChainRequest(
+                underlying_symbol=c.underlying, feed=OptionsFeed.INDICATIVE,
+                expiration_date=parse_occ(pos["symbol"])[1]))
+            if pos["symbol"] in q and q[pos["symbol"]].latest_quote:
+                pos["bid"] = float(q[pos["symbol"]].latest_quote.bid_price)
+        except Exception:
+            pass
+
+    d = decide_options(c, kill=kill, market_open=clock.is_open, mins_since_open=mins_since_open,
+                       mins_to_close=mins_to_close, position=pos, open_orders=open_orders,
+                       entered_today=entered_today, bankroll=bankroll, signal=signal,
+                       contract=contract)
+    out = {"time": now.isoformat(timespec="seconds"), "mode": scfg.mode, "dry_run": args.dry_run,
+           "spot": spot, "signal": signal, "position": pos, "bankroll_left": round(bankroll, 2),
+           "decision": d, "options_report": {k: v for k, v in pnl.items() if k != "history"}}
+
+    if not args.dry_run:
+        try:
+            for oid in d.get("cancel", []):
+                client.cancel_order_by_id(oid)
+            if d.get("cancel"):
+                time.sleep(3)  # let cancels land so the shares aren't still reserved
+            if d["action"] in ("exit_all", "stop") and pos:
+                o = client.submit_order(MarketOrderRequest(symbol=pos["symbol"], qty=pos["qty"],
+                                        side=OrderSide.SELL, time_in_force=TimeInForce.DAY))
+                out["order"] = str(o.id)
+            elif d["action"] == "place_target":
+                o = client.submit_order(LimitOrderRequest(symbol=d["symbol"], qty=d["qty"],
+                                        side=OrderSide.SELL, time_in_force=TimeInForce.DAY,
+                                        limit_price=d["limit"]))
+                out["order"] = str(o.id)
+            elif d["action"] == "buy":
+                o = client.submit_order(LimitOrderRequest(symbol=d["symbol"], qty=1,
+                                        side=OrderSide.BUY, time_in_force=TimeInForce.DAY,
+                                        limit_price=d["limit"],
+                                        client_order_id=f"opt-buy-{today}-{now:%H%M}"))
+                out["order"] = str(o.id)
+        except Exception as e:
+            out["error"] = str(e)
+    print(json.dumps(out, indent=2, default=str))
+    return 1 if "error" in out else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

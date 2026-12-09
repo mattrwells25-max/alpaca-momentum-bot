@@ -252,11 +252,13 @@ def read_broker(client):
     a = client.get_account()
     account = {"equity": float(a.equity), "last_equity": float(a.last_equity),
                "cash": float(a.cash), "blocked": bool(a.trading_blocked or a.account_blocked)}
+    # Only stocks: the options bot manages its own positions.
     positions = {p.symbol: {"market_value": float(p.market_value),
                             "cost_basis": float(p.cost_basis),
                             "plpc": float(p.unrealized_plpc),
                             "intraday_pl": float(p.unrealized_intraday_pl or 0)}
-                 for p in client.get_all_positions()}
+                 for p in client.get_all_positions()
+                 if str(getattr(p.asset_class, "value", p.asset_class)) == "us_equity"}
     return account, positions, bool(client.get_clock().is_open)
 
 
