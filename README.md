@@ -10,6 +10,13 @@ Splits a small budget 50/50 on Alpaca:
   P&L, under Actions > options > any run > Summary. **Paper trading by default.** See the docstring at the top of `bot.py` for the
 full strategy and guardrails; every setting lives in `config.yaml`.
 
+## Pre-market scan
+
+`scanner.py` runs at 6:00am Mountain (8:00am ET) on weekdays. It checks pre-market gaps,
+volume, trend and news across the stock universe plus a watch list, and lists possible buys
+for the open and gap-downs to avoid. It's read-only: it suggests and never trades. Its
+output is the `premarket` artifact on each run of the `premarket` workflow.
+
 ## Where it runs
 
 GitHub Actions in a private repo. Stocks run every weekday at 15:30 UTC
