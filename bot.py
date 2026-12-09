@@ -311,10 +311,12 @@ def main(argv=None) -> int:
     if not kill and (args.force_rebalance or today.weekday() == cfg.rebalance_weekday):
         targets, diag = pick_targets(cfg, fetch_closes(cfg, today))
 
-    d = decide(cfg, today=today, kill=kill, market_open=market_open, account=account,
+    # A dry run places no orders, so let it preview decisions outside market hours.
+    d = decide(cfg, today=today, kill=kill, market_open=market_open or args.dry_run, account=account,
                positions=positions, targets=targets, force_rebalance=args.force_rebalance)
     out = {"time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-           "mode": cfg.mode, "dry_run": args.dry_run, "account": account,
+           "mode": cfg.mode, "dry_run": args.dry_run, "market_open": market_open,
+           "account": account,
            "positions": positions, "signals": diag, **d}
     if (d["sells"] or d["buys"]) and not args.dry_run:
         out["orders"] = execute(client, d["sells"], d["buys"], today)
