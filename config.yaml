@@ -1,0 +1,63 @@
+# Momentum bot settings. Edit and re-run; no code changes needed.
+
+mode: paper            # "paper" or "live". Live also needs env ALPACA_ALLOW_LIVE=I_UNDERSTAND.
+kill_switch: false     # true = cancel open orders and trade nothing
+kill_switch_liquidate: false   # with kill_switch, also sell every position
+
+strategy:
+  top_n: 5               # hold the 5 strongest stocks, about $20 each on a $100 budget
+  lookback_days: 252     # ~12 months of trading days
+  skip_days: 21          # ignore the most recent month (short-term reversals)
+  sma_days: 200          # must trade above the 200-day average
+  regime_symbol: SPY     # hold cash when SPY is below its 200-day average
+  rebalance_weekday: 0   # 0 = Monday. Stop-losses still run every weekday.
+  universe:              # liquid large caps that Alpaca can buy in fractions
+    - AAPL
+    - MSFT
+    - NVDA
+    - AMZN
+    - GOOGL
+    - META
+    - AVGO
+    - TSLA
+    - BRK.B
+    - JPM
+    - V
+    - MA
+    - LLY
+    - UNH
+    - JNJ
+    - XOM
+    - CVX
+    - PG
+    - KO
+    - PEP
+    - COST
+    - WMT
+    - HD
+    - MRK
+    - ABBV
+    - ORCL
+    - CRM
+    - AMD
+    - ADBE
+    - NFLX
+    - CSCO
+    - INTC
+    - QCOM
+    - TXN
+    - BAC
+    - GS
+    - CAT
+    - GE
+    - LIN
+    - MCD
+
+guardrails:
+  max_capital: 100         # the most the bot will ever have invested, in dollars
+  max_position_pct: 25     # no single stock above 25% of max_capital
+  daily_loss_limit_pct: 4  # no buys on a day the bot's holdings are down 4%+
+  stop_loss_pct: 15        # sell any stock that falls 15% below what it cost
+  equity_floor: 60         # if the whole account drops below $60, sell all and stop
+  max_orders_per_run: 10
+  min_order: 1             # Alpaca's minimum for fractional orders

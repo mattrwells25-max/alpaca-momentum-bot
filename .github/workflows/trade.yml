@@ -1,0 +1,53 @@
+name: trade
+
+on:
+  schedule:
+    # Weekdays at 15:30 UTC (10:30am ET in winter, 11:30am in summer): market is open.
+    - cron: "30 15 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Decide but place no orders"
+        type: boolean
+        default: true
+      force_rebalance:
+        description: "Rebalance even if today is not the rebalance day"
+        type: boolean
+        default: false
+
+concurrency: trade   # never two runs at once
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - run: pytest -q tests
+
+  trade:
+    needs: test          # no trading if the safety tests fail
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - name: Run bot
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          # Kill switch: set repo variable BOT_KILL_SWITCH to 1 in Settings > Variables.
+          BOT_KILL_SWITCH: ${{ vars.BOT_KILL_SWITCH }}
+          # Live money stays locked unless this repo variable is set AND config says live.
+          ALPACA_ALLOW_LIVE: ${{ vars.ALPACA_ALLOW_LIVE }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "${{ inputs.force_rebalance }}" = "true" ]; then ARGS="$ARGS --force-rebalance"; fi
+          python bot.py $ARGS | tee run.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "run-${{ github.run_id }}", path: run.json, if-no-files-found: ignore }
