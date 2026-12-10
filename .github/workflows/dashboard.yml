@@ -1,0 +1,41 @@
+name: dashboard-data
+
+# Read-only export of account data for the dashboard. Places no orders.
+# Writes dashboard/data.json to the `dashboard-data` branch (one commit, overwritten each run).
+on:
+  schedule:
+    - cron: "45 14-20 * * 1-5"   # hourly in market hours (UTC; 9:45am-3:45pm ET in winter)
+    - cron: "30 21 * * 1-5"      # after the close, for the day's final numbers
+  workflow_dispatch:
+  push:
+    paths: [export_dashboard.py, tests/test_dashboard.py, .github/workflows/dashboard.yml]
+
+concurrency: dashboard-data
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: pytest -q tests/test_dashboard.py
+      - run: python export_dashboard.py --out out/data.json
+      - name: Publish to the dashboard-data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b dashboard-data
+          git add data.json
+          git -c user.name="dashboard-bot" -c user.email="actions@users.noreply.github.com" \
+            commit -qm "Dashboard data $(date -u +%FT%TZ)"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dashboard-data
