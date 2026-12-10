@@ -63,9 +63,10 @@ guardrails:
   max_orders_per_run: 10
   min_order: 1             # Alpaca's minimum for fractional orders
 
-# Same-day SPY call buying (options_bot.py). Buys only; never writes options.
+# Same-day SPY call/put buying (options_bot.py). Buys only; never writes options.
 options:
   enabled: true
+  puts_enabled: true       # buy a put instead when SPY is below its open and yesterday's close
   budget: 50               # stops once losses leave less than one contract's cost
   underlying: SPY
   max_premium: 0.30        # $30 per contract at most
@@ -78,3 +79,9 @@ options:
   stop_loss_pct: 50        # sell when it's down 50%
   close_before_close_min: 30   # always out by 3:30pm ET, never held to expiry
   cancel_unfilled_after_min: 15
+
+# Pre-market scanner (scanner.py). Read-only: it suggests, it doesn't trade.
+premarket:
+  min_gap_pct: 1.0         # a stock must gap at least 1% to be listed
+  top: 8                   # how many candidates to list
+  extra: [PLTR, COIN, SMCI, UBER, SHOP, ARM, MU, DIS]   # watch these too

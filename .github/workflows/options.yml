@@ -2,9 +2,14 @@ name: options
 
 on:
   schedule:
-    # Every 15 min, 13:00-21:59 UTC on weekdays. Covers market hours in both
-    # winter and summer time; the bot checks Alpaca's clock and idles otherwise.
-    - cron: "*/15 13-21 * * 1-5"
+    # One all-day job per morning. The main start is a daily scheduled task that
+    # dispatches this at 9:52am ET; these are backups (9:55 ET winter / summer).
+    # A second start just waits, then finds the day's work done and exits.
+    - cron: "55 14 * * 1-5"
+    - cron: "55 13 * * 1-5"
+    # Afternoon backups in case the morning job died: they run the close-out.
+    - cron: "5 20 * * 1-5"
+    - cron: "5 19 * * 1-5"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -17,7 +22,7 @@ concurrency: options   # never two runs at once
 jobs:
   options:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 355
     env:
       ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
@@ -31,7 +36,7 @@ jobs:
       - run: pytest -q tests/test_options.py   # no trading if the safety tests fail
       - name: Run options bot
         run: |
-          ARGS=""
+          ARGS="--loop --interval 120 --max-minutes 340"
           if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="--dry-run"; fi
           python options_bot.py $ARGS
       - name: P&L report

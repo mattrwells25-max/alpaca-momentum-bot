@@ -1,0 +1,27 @@
+name: premarket
+
+on:
+  schedule:
+    # Backup timer only: 8:10am ET in winter. The main start comes from a daily
+    # scheduled task that dispatches this workflow at 6:00am Mountain.
+    - cron: "10 13 * * 1-5"
+  workflow_dispatch:
+
+concurrency: premarket
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: pytest -q tests/test_scanner.py
+      - run: python scanner.py --out premarket.json
+      - uses: actions/upload-artifact@v4
+        with: { name: premarket, path: premarket.json }
