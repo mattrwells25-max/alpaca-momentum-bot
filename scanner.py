@@ -82,9 +82,18 @@ def main(argv=None) -> int:
     daily = data.get_stock_bars(StockBarsRequest(
         symbol_or_symbols=symbols, timeframe=TimeFrame.Day, adjustment=Adjustment.ALL,
         start=today_4am - dt.timedelta(days=days), end=today_4am, feed=DataFeed.IEX)).data
-    minute = data.get_stock_bars(StockBarsRequest(
-        symbol_or_symbols=symbols, timeframe=TimeFrame.Minute, start=today_4am,
-        end=now, feed=DataFeed.IEX)).data
+    # IEX has almost no pre-market trades, so use the consolidated (SIP) feed. Free
+    # accounts may read SIP data that's at least 15 minutes old; fall back to IEX.
+    try:
+        minute = data.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=symbols, timeframe=TimeFrame.Minute, start=today_4am,
+            end=now - dt.timedelta(minutes=16), feed=DataFeed.SIP)).data
+        feed = "sip (15-min delayed)"
+    except Exception:
+        minute = data.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=symbols, timeframe=TimeFrame.Minute, start=today_4am,
+            end=now, feed=DataFeed.IEX)).data
+        feed = "iex"
 
     rows = []
     for s in symbols:
@@ -111,6 +120,7 @@ def main(argv=None) -> int:
             result["news_error"] = str(e)
 
     result["time"] = now.isoformat(timespec="minutes")
+    result["feed"] = feed
     Path(args.out).write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
     return 0
