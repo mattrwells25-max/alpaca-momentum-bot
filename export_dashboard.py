@@ -202,6 +202,18 @@ def export(cfg_path: str) -> dict:
     daily = history("1A", "1D")
     daily_pnl = daily_rows(daily.timestamp, daily.equity, daily.profit_loss,
                            daily.profit_loss_pct, trips, fills) if daily else []
+    # Alpaca's daily history can lag until after the close: add today's live row.
+    td = today.isoformat()
+    if account["equity"] and (not daily_pnl or daily_pnl[-1]["date"] < td):
+        pnl = (account["equity"] or 0) - (account["last_equity"] or 0)
+        base = account["last_equity"] or 0
+        daily_pnl.append({"date": td, "equity": account["equity"], "pnl": _f(pnl, 2),
+                          "pnl_pct": _f(pnl / base * 100, 3) if base else 0.0,
+                          "realized": _f(sum(t["pnl"] or 0 for t in trips
+                                             if str(t["closed"])[:10] == td), 2),
+                          "fills": sum(1 for f in fills
+                                       if str(f.get("transaction_time", ""))[:10] == td),
+                          "live": True})
     intra = history("1D", "5Min")
     intraday = [{"t": t, "equity": _f(e, 2)} for t, e in
                 zip(intra.timestamp or [], intra.equity or []) if e is not None] if intra else []
