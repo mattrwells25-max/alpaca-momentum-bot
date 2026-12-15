@@ -150,7 +150,9 @@ def _ts(x):
     return x.isoformat() if hasattr(x, "isoformat") else (str(x) if x is not None else None)
 
 
-def export(cfg_path: str) -> dict:
+def export(cfg_path: str, live: bool = False, market: bool = True) -> dict:
+    """live=True reads the real-money account (LIVE_ALPACA_* keys); market=False skips
+    the market-wide parts (momentum, trends, screener), which don't depend on the account."""
     from alpaca.data.enums import Adjustment, DataFeed, OptionsFeed
     from alpaca.data.historical import StockHistoricalDataClient
     from alpaca.data.historical.option import OptionHistoricalDataClient
@@ -168,8 +170,17 @@ def export(cfg_path: str) -> dict:
     band = float(dcfg.get("screener_strike_band_pct", 10)) / 100
     per_symbol = int(dcfg.get("screener_per_symbol", 40))
 
-    client = stock_bot.make_client(scfg)  # same live-money lock as the bots
-    keys = stock_bot.keys()
+    if live:
+        import os
+        from alpaca.trading.client import TradingClient
+        keys = (os.environ.get("LIVE_ALPACA_API_KEY"), os.environ.get("LIVE_ALPACA_SECRET_KEY"))
+        if not all(keys):
+            raise SystemExit("LIVE_ALPACA_API_KEY and LIVE_ALPACA_SECRET_KEY must be set")
+        # Read-only: this script never submits orders, so the bots' live lock isn't needed.
+        client = TradingClient(*keys, paper=False)
+    else:
+        client = stock_bot.make_client(scfg)  # same live-money lock as the bots
+        keys = stock_bot.keys()
     clock = client.get_clock()
     now = clock.timestamp
     today = now.astimezone(ET).date()
@@ -243,21 +254,24 @@ def export(cfg_path: str) -> dict:
 
     # Daily closes for the stock universe and the watchlist (momentum + trends).
     data = StockHistoricalDataClient(*keys)
-    syms = sorted(set(scfg.universe + [scfg.regime_symbol] + watch))
+    if not market:
+        watch = []
+    syms = sorted(set(scfg.universe + [scfg.regime_symbol] + watch)) if market else []
     closes: dict[str, list[float]] = {}
     try:
-        days = int(max(scfg.lookback_days, scfg.sma_days) * 1.5) + 30
-        bars = data.get_stock_bars(StockBarsRequest(
-            symbol_or_symbols=syms, timeframe=TimeFrame.Day,
-            start=dt.datetime.combine(today - dt.timedelta(days=days), dt.time()),
-            adjustment=Adjustment.ALL, feed=DataFeed.IEX)).data
-        closes = {s: [float(b.close) for b in v] for s, v in bars.items()}
+        if syms:
+            days = int(max(scfg.lookback_days, scfg.sma_days) * 1.5) + 30
+            bars = data.get_stock_bars(StockBarsRequest(
+                symbol_or_symbols=syms, timeframe=TimeFrame.Day,
+                start=dt.datetime.combine(today - dt.timedelta(days=days), dt.time()),
+                adjustment=Adjustment.ALL, feed=DataFeed.IEX)).data
+            closes = {s: [float(b.close) for b in v] for s, v in bars.items()}
     except Exception as e:
         errors.append(f"stock bars: {e}")
 
     held, diag = stock_bot.pick_targets(scfg, closes) if closes else ([], {})
     momentum = []
-    for s in scfg.universe:
+    for s in (scfg.universe if market else []):
         c = closes.get(s, [])
         m = stock_bot.momentum(c, scfg.lookback_days, scfg.skip_days)
         a200 = stock_bot.sma(c, scfg.sma_days)
@@ -316,8 +330,8 @@ def export(cfg_path: str) -> dict:
         "schema": 1,
         "generated_at": now.isoformat(timespec="seconds"),
         "market_open": bool(clock.is_open), "next_open": _ts(clock.next_open),
-        "next_close": _ts(clock.next_close), "mode": scfg.mode,
-        "bots": {"stock_budget": scfg.max_capital, "options_budget": ocfg.get("budget"),
+        "next_close": _ts(clock.next_close), "mode": "live" if live else scfg.mode,
+        "bots": {"stock_budget": dcfg.get("live_stock_budget", 0) if live else scfg.max_capital, "options_budget": ocfg.get("budget"),
                  "kill_switch": stock_bot.kill_switch_on(scfg, Path(cfg_path).resolve().parent),
                  "regime": diag.get("regime"), "momentum_targets": held,
                  "options_rules": {k: ocfg.get(k) for k in
@@ -342,8 +356,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
     ap.add_argument("--out", default="dashboard/data.json")
+    ap.add_argument("--live", action="store_true", help="read the real-money account")
+    ap.add_argument("--no-market", action="store_true", help="skip screener, momentum, trends")
     args = ap.parse_args(argv)
-    out = export(args.config)
+    out = export(args.config, live=args.live, market=not args.no_market)
     p = Path(args.out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, separators=(",", ":"), default=str, allow_nan=False))

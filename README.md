@@ -41,7 +41,9 @@ if any of them fail.
 `dashboard-data` workflow runs it hourly in market hours and after the close, and writes
 `data.json` to the `dashboard-data` branch: account, equity history, daily P&L, positions,
 orders, fills, closed trades, momentum scores and an options screener. The Astra
-dashboard reads that file. Screener settings can go under a `dashboard:` key in
+dashboard reads that file. If repo secrets `LIVE_ALPACA_API_KEY` and `LIVE_ALPACA_SECRET_KEY`
+exist, it also writes `live.json` for the real-money account (read-only); otherwise
+`live.json` just says real money is pending. Screener settings can go under a `dashboard:` key in
 `config.yaml` (`screener_symbols`, `screener_max_dte`, `screener_strike_band_pct`,
 `screener_per_symbol`).
 
