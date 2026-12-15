@@ -22,6 +22,8 @@ jobs:
     env:
       ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      LIVE_ALPACA_API_KEY: ${{ secrets.LIVE_ALPACA_API_KEY }}
+      LIVE_ALPACA_SECRET_KEY: ${{ secrets.LIVE_ALPACA_SECRET_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,13 +31,21 @@ jobs:
       - run: pip install -r requirements.txt
       - run: pytest -q tests/test_dashboard.py
       - run: python export_dashboard.py --out out/data.json
+      - name: Real-money account (read-only)
+        run: |
+          if [ -n "$LIVE_ALPACA_API_KEY" ] && [ -n "$LIVE_ALPACA_SECRET_KEY" ]; then
+            python export_dashboard.py --live --no-market --out out/live.json \
+              || echo '{"pending":true,"reason":"export_failed"}' > out/live.json
+          else
+            echo '{"pending":true,"reason":"no_live_keys"}' > out/live.json
+          fi
       - name: Publish to the dashboard-data branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out
           git init -q -b dashboard-data
-          git add data.json
+          git add data.json live.json
           git -c user.name="dashboard-bot" -c user.email="actions@users.noreply.github.com" \
             commit -qm "Dashboard data $(date -u +%FT%TZ)"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dashboard-data
