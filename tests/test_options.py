@@ -150,3 +150,17 @@ def test_pnl_split_calls_and_puts():
     assert r["calls"]["realized_pnl"] == 10.0 and r["calls"]["win_rate"] == 100.0
     assert r["puts"]["realized_pnl"] == -20.0 and r["puts"]["wins"] == 0
     assert r["realized_pnl"] == -10.0
+
+
+def test_compounding_scales_with_bankroll(c):
+    c.compound, c.risk_per_trade_pct, c.max_premium_cap = True, 60, 1.00
+    assert ob.effective_max_premium(c, 50) == 0.30
+    assert ob.effective_max_premium(c, 78) == 0.46
+    assert ob.effective_max_premium(c, 500) == 1.00   # hard cap
+    assert ob.effective_max_premium(c, 30) == 0.18    # shrinks after losses
+    assert ob.effective_max_premium(c, -5) == 0.0
+
+
+def test_no_compounding_keeps_fixed_cap(c):
+    c.compound = False
+    assert ob.effective_max_premium(c, 500) == c.max_premium

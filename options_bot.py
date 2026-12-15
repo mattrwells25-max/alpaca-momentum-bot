@@ -28,7 +28,7 @@ import json
 import re
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -68,6 +68,9 @@ class OptConfig:
     stop_loss_pct: float
     close_before_close_min: int
     cancel_unfilled_after_min: int
+    compound: bool = False
+    risk_per_trade_pct: float = 60.0
+    max_premium_cap: float = 1.00
 
     @staticmethod
     def load(path) -> "OptConfig":
@@ -85,6 +88,9 @@ class OptConfig:
             stop_loss_pct=float(o["stop_loss_pct"]),
             close_before_close_min=int(o.get("close_before_close_min", 30)),
             cancel_unfilled_after_min=int(o.get("cancel_unfilled_after_min", 15)),
+            compound=bool(o.get("compound", False)),
+            risk_per_trade_pct=float(o.get("risk_per_trade_pct", 60)),
+            max_premium_cap=float(o.get("max_premium_cap", 1.00)),
         )
         if c.max_premium * 100 > c.budget:
             raise ValueError("options budget can't cover one contract at max_premium")
@@ -92,6 +98,16 @@ class OptConfig:
 
 
 # ---------------------------------------------------------------- logic ----
+
+def effective_max_premium(c: OptConfig, bankroll: float) -> float:
+    """With compounding, the most we'll pay per contract grows and shrinks with the
+    bankroll: risk_per_trade_pct of it, never above max_premium_cap. Without it,
+    it's the fixed max_premium."""
+    if not c.compound:
+        return c.max_premium
+    by_bankroll = int(max(0.0, bankroll) * c.risk_per_trade_pct / 100) / 100  # dollars -> per-share, floored
+    return round(min(c.max_premium_cap, by_bankroll), 2)
+
 
 def pick_contract(c: OptConfig, spot: float, quotes: dict[str, tuple[float, float]],
                   today: dt.date, cp: str = "C") -> tuple[str, float] | None:
@@ -240,6 +256,7 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
     today = now.astimezone(ZoneInfo("America/New_York")).date()
     pnl = option_pnl(fetch_fills(client), today)
     bankroll = c.budget + pnl["realized_pnl"] - pnl["open_cost"]
+    c = replace(c, max_premium=effective_max_premium(c, bankroll))
     mins_to_close = (clock.next_close - now).total_seconds() / 60
     # Regular session is 6.5h (390 min); early-close days just shorten the end.
     mins_since_open = 390 - mins_to_close if clock.is_open else -1
@@ -298,6 +315,7 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
                        contract=contract)
     out = {"time": now.isoformat(timespec="seconds"), "mode": scfg.mode, "dry_run": dry_run,
            "spot": spot, "signal": signal, "position": pos, "bankroll_left": round(bankroll, 2),
+           "max_premium_today": c.max_premium,
            "decision": d, "options_report": {k: v for k, v in pnl.items() if k != "history"}}
 
     if not dry_run:
