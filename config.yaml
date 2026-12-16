@@ -99,6 +99,13 @@ options:
       time_stop_gain_pct: 10
     - name: closer_to_money        # pay up to $1.00 for a contract nearer SPY's price
       max_premium: 1.00
+    - name: news_bias              # only trade the direction Claude's pre-market news read favors
+      follow_bias: true
+    - name: news_bias_trailing     # news direction + Matt's trailing profit stop
+      follow_bias: true
+      profit_target_pct: 0
+      trail_activate_pct: 25
+      trail_pct: 20
 
 # Pre-market scanner (scanner.py). Read-only: it suggests, it doesn't trade.
 premarket:

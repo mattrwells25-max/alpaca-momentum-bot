@@ -96,3 +96,18 @@ def test_max_premium_override(c):
 def test_summary():
     t = [{"pnl": 10, "return_pct": 50}, {"pnl": -5, "return_pct": -25}]
     assert shadow.summary(t) == {"trades": 2, "wins": 1, "win_rate": 50.0, "pnl": 5, "avg_return_pct": 12.5}
+
+
+def test_news_bias_filters_direction(c):
+    v = shadow.Variant("nb", follow_bias=True)
+    s = shadow.State()
+    shadow.sim_step(c, v, s, today=TODAY, mins_since_open=40, mins_to_close=350, spot=695.0,
+                    signal="call", quotes={SYM: (0.2, 0.22)}, bias="bearish")
+    assert s.position is None
+    shadow.sim_step(c, v, s, today=TODAY, mins_since_open=42, mins_to_close=348, spot=695.0,
+                    signal="call", quotes={SYM: (0.2, 0.22)}, bias="bullish")
+    assert s.position is not None
+    s2 = shadow.State()
+    shadow.sim_step(c, v, s2, today=TODAY, mins_since_open=40, mins_to_close=350, spot=695.0,
+                    signal="call", quotes={SYM: (0.2, 0.22)}, bias=None)
+    assert s2.position is None

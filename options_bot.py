@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import sys
 import time
@@ -383,7 +384,8 @@ def shadow_pass(client, c: OptConfig, variants, states, realized_pnl: float) -> 
     notes = []
     for v in variants:
         n = shadow.sim_step(base, v, states[v.name], today=today, mins_since_open=mins_since_open,
-                            mins_to_close=mins_to_close, spot=spot, signal=signal, quotes=quotes)
+                            mins_to_close=mins_to_close, spot=spot, signal=signal, quotes=quotes,
+                            bias=os.environ.get("BOT_BIAS", "").strip().lower() or None)
         if n:
             notes.append(n)
     all_done = all(shadow.done(base, v, states[v.name], mins_since_open) for v in variants)
@@ -444,7 +446,7 @@ def main(argv=None) -> int:
         time.sleep(args.interval)
 
     if variants and today:
-        result = {"date": str(today), "variants": {
+        result = {"date": str(today), "bias": os.environ.get("BOT_BIAS") or None, "variants": {
             v.name: {"rules": v.__dict__, "trades": states[v.name].trades,
                      "open_position": states[v.name].position} for v in variants}}
         Path(f"shadow-{today}.json").write_text(json.dumps(result, indent=2, default=str))

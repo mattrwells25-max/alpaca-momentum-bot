@@ -16,6 +16,10 @@ on:
         description: "Decide but place no orders"
         type: boolean
         default: true
+      bias:
+        description: "Pre-market news read: bullish, bearish or neutral (shadow tests only)"
+        type: string
+        default: ""
 
 concurrency: options   # never two runs at once
 
@@ -28,6 +32,7 @@ jobs:
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
       BOT_KILL_SWITCH: ${{ vars.BOT_KILL_SWITCH }}
       ALPACA_ALLOW_LIVE: ${{ vars.ALPACA_ALLOW_LIVE }}
+      BOT_BIAS: ${{ inputs.bias }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -29,6 +29,7 @@ class Variant:
     time_stop_gain_pct: float = 10.0
     confirm_checks: int = 1                   # signal must hold this many passes in a row
     max_premium: float | None = None          # None = the real bot's (compounded) cap
+    follow_bias: bool = False                 # only trade in the direction of the morning news read
 
     @staticmethod
     def from_dict(d: dict) -> "Variant":
@@ -53,9 +54,14 @@ def _rules(c: ob.OptConfig, v: Variant) -> dict:
     }
 
 
+def bias_allows(bias: str | None, signal: str | None) -> bool:
+    """bias: "bullish", "bearish" or "neutral" from the pre-market news read."""
+    return (bias == "bullish" and signal == "call") or (bias == "bearish" and signal == "put")
+
+
 def sim_step(c: ob.OptConfig, v: Variant, s: State, *, today: dt.date, mins_since_open: float,
              mins_to_close: float, spot: float | None, signal: str | None,
-             quotes: dict[str, tuple[float, float]]) -> str | None:
+             quotes: dict[str, tuple[float, float]], bias: str | None = None) -> str | None:
     """Advance one variant by one pass. Returns a short note when it trades."""
     r = _rules(c, v)
     if s.position:
@@ -93,6 +99,8 @@ def sim_step(c: ob.OptConfig, v: Variant, s: State, *, today: dt.date, mins_sinc
         return None
     if not (r["after"] <= mins_since_open <= r["until"]):
         return None
+    if v.follow_bias and not bias_allows(bias, signal):
+        signal = None
     if signal is None:
         s.streak_signal, s.streak = None, 0
         return None
