@@ -83,6 +83,23 @@ options:
   close_before_close_min: 30   # always out by 3:30pm ET, never held to expiry
   cancel_unfilled_after_min: 15
 
+  # Paper-only experiments: simulated next to the real bot on the same live quotes,
+  # never traded. Unset fields copy the real rules. Compared weekly before any change.
+  shadow_variants:
+    - name: current_rules          # control: same rules as the real bot, simulated
+    - name: trailing_profit        # Matt's idea: once up 25%, sell if it drops 20% off its high
+      profit_target_pct: 0         # no fixed +50% cap, let winners run
+      trail_activate_pct: 25
+      trail_pct: 20
+    - name: wait_for_confirmation  # trade only after 10:30am ET, signal held ~6 minutes
+      entry_after_open_min: 60
+      confirm_checks: 3
+    - name: time_stop              # sell if not up 10% within 30 minutes
+      time_stop_min: 30
+      time_stop_gain_pct: 10
+    - name: closer_to_money        # pay up to $1.00 for a contract nearer SPY's price
+      max_premium: 1.00
+
 # Pre-market scanner (scanner.py). Read-only: it suggests, it doesn't trade.
 premarket:
   min_gap_pct: 1.0         # a stock must gap at least 1% to be listed

@@ -10,6 +10,15 @@ Splits a small budget 50/50 on Alpaca:
   P&L, under Actions > options > any run > Summary. **Paper trading by default.** See the docstring at the top of `bot.py` for the
 full strategy and guardrails; every setting lives in `config.yaml`.
 
+## Shadow tests (paper-only experiments)
+
+Alongside the real options bot, `shadow.py` simulates alternative rules on the same live
+quotes without placing orders: a trailing profit stop, waiting for confirmation, a time
+stop, and buying nearer the money. They're set under `options.shadow_variants` in
+`config.yaml`. Each day's simulated trades are saved as a `shadow-*` artifact on the
+options run, and a variant replaces the live rules only after it does better over enough
+trades and Matt approves.
+
 ## Pre-market scan
 
 `scanner.py` runs at 6:00am Mountain (8:00am ET) on weekdays. It checks pre-market gaps,

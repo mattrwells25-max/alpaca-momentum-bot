@@ -99,6 +99,15 @@ class OptConfig:
 
 # ---------------------------------------------------------------- logic ----
 
+def market_signal(c: OptConfig, spot: float, day_open: float, prev_close: float) -> str | None:
+    """"call" if SPY is above today's open and yesterday's close, "put" if below both."""
+    if spot > day_open and spot > prev_close:
+        return "call"
+    if c.puts_enabled and spot < day_open and spot < prev_close:
+        return "put"
+    return None
+
+
 def effective_max_premium(c: OptConfig, bankroll: float) -> float:
     """With compounding, the most we'll pay per contract grows and shrinks with the
     bankroll: risk_per_trade_pct of it, never above max_premium_cap. Without it,
@@ -283,11 +292,7 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
         snap = StockHistoricalDataClient(*keys).get_stock_snapshot(
             StockSnapshotRequest(symbol_or_symbols=c.underlying, feed=DataFeed.IEX))[c.underlying]
         spot = float(snap.latest_trade.price)
-        o_, pc = float(snap.daily_bar.open), float(snap.previous_daily_bar.close)
-        if spot > o_ and spot > pc:
-            signal = "call"
-        elif c.puts_enabled and spot < o_ and spot < pc:
-            signal = "put"
+        signal = market_signal(c, spot, float(snap.daily_bar.open), float(snap.previous_daily_bar.close))
         if signal:
             band = c.max_otm_pct / 100
             lo, hi = (spot, spot * (1 + band)) if signal == "call" else (spot * (1 - band), spot)
@@ -350,6 +355,41 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
     return out, done
 
 
+def shadow_pass(client, c: OptConfig, variants, states, realized_pnl: float) -> tuple[list[str], bool, dt.date]:
+    """Run every shadow variant one step on fresh market data. Returns (notes, all_done, today)."""
+    import shadow
+    from alpaca.data.enums import DataFeed, OptionsFeed
+    from alpaca.data.historical import StockHistoricalDataClient
+    from alpaca.data.historical.option import OptionHistoricalDataClient
+    from alpaca.data.requests import OptionChainRequest, StockSnapshotRequest
+
+    clock = client.get_clock()
+    today = clock.timestamp.astimezone(ZoneInfo("America/New_York")).date()
+    if not clock.is_open:
+        return [], True, today
+    mins_to_close = (clock.next_close - clock.timestamp).total_seconds() / 60
+    mins_since_open = 390 - mins_to_close
+    keys = stock_bot.keys()
+    snap = StockHistoricalDataClient(*keys).get_stock_snapshot(
+        StockSnapshotRequest(symbol_or_symbols=c.underlying, feed=DataFeed.IEX))[c.underlying]
+    spot = float(snap.latest_trade.price)
+    signal = market_signal(c, spot, float(snap.daily_bar.open), float(snap.previous_daily_bar.close))
+    chain = OptionHistoricalDataClient(*keys).get_option_chain(OptionChainRequest(
+        underlying_symbol=c.underlying, expiration_date=today, feed=OptionsFeed.INDICATIVE,
+        strike_price_gte=spot * 0.97, strike_price_lte=spot * 1.03))
+    quotes = {s: (float(q.latest_quote.bid_price), float(q.latest_quote.ask_price))
+              for s, q in chain.items() if q.latest_quote}
+    base = replace(c, max_premium=effective_max_premium(c, c.budget + realized_pnl))
+    notes = []
+    for v in variants:
+        n = shadow.sim_step(base, v, states[v.name], today=today, mins_since_open=mins_since_open,
+                            mins_to_close=mins_to_close, spot=spot, signal=signal, quotes=quotes)
+        if n:
+            notes.append(n)
+    all_done = all(shadow.done(base, v, states[v.name], mins_since_open) for v in variants)
+    return notes, all_done or mins_to_close <= c.close_before_close_min - 5, today
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
@@ -374,19 +414,41 @@ def main(argv=None) -> int:
                          indent=2, default=str))
         return 0
 
+    import shadow
+    raw = yaml.safe_load(Path(args.config).read_text())["options"].get("shadow_variants") or []
+    variants = [shadow.Variant.from_dict(v) for v in raw] if args.loop and not args.dry_run else []
+    states = {v.name: shadow.State() for v in variants}
+
     deadline = time.time() + args.max_minutes * 60
-    errors = 0
+    errors, real_done, shadow_done, today = 0, False, not variants, None
     while True:
         kill = stock_bot.kill_switch_on(scfg, root)
-        try:
-            out, done = step(client, c, scfg, kill, args.dry_run)
-        except Exception as e:  # network blips shouldn't end the day's loop
-            out, done = {"time": dt.datetime.now(dt.timezone.utc).isoformat(), "error": str(e)}, False
-        errors += "error" in out
-        print(json.dumps(out, default=str), flush=True)
-        if not args.loop or done or args.dry_run or time.time() > deadline:
+        realized = 0.0
+        if not real_done:
+            try:
+                out, real_done = step(client, c, scfg, kill, args.dry_run)
+                realized = out.get("options_report", {}).get("realized_pnl", 0.0)
+            except Exception as e:  # network blips shouldn't end the day's loop
+                out = {"time": dt.datetime.now(dt.timezone.utc).isoformat(), "error": str(e)}
+            errors += "error" in out
+            print(json.dumps(out, default=str), flush=True)
+        if variants and not shadow_done and not kill:
+            try:
+                notes, shadow_done, today = shadow_pass(client, c, variants, states, realized)
+                for n in notes:
+                    print(json.dumps({"shadow": n}), flush=True)
+            except Exception as e:
+                print(json.dumps({"shadow_error": str(e)}), flush=True)
+        if not args.loop or args.dry_run or time.time() > deadline or (real_done and (shadow_done or kill)):
             break
         time.sleep(args.interval)
+
+    if variants and today:
+        result = {"date": str(today), "variants": {
+            v.name: {"rules": v.__dict__, "trades": states[v.name].trades,
+                     "open_position": states[v.name].position} for v in variants}}
+        Path(f"shadow-{today}.json").write_text(json.dumps(result, indent=2, default=str))
+        print(json.dumps({"shadow_summary": {n: shadow.summary(st.trades) for n, st in states.items()}}))
     return 1 if errors else 0
 
 

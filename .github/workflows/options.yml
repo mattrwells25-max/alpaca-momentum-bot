@@ -33,12 +33,15 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements.txt
-      - run: pytest -q tests/test_options.py   # no trading if the safety tests fail
+      - run: pytest -q tests/test_options.py tests/test_shadow.py   # no trading if the safety tests fail
       - name: Run options bot
         run: |
           ARGS="--loop --interval 120 --max-minutes 340"
           if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="--dry-run"; fi
           python options_bot.py $ARGS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shadow-${{ github.run_id }}", path: "shadow-*.json", if-no-files-found: ignore }
       - name: P&L report
         if: always()
         run: |
