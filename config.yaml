@@ -101,8 +101,8 @@ options:
       max_premium: 1.00
     - name: news_bias              # only trade the direction Claude's pre-market news read favors
       follow_bias: true
-    - name: news_bias_trailing     # news direction + Matt's trailing profit stop
-      follow_bias: true
+    - name: news_lean_trailing     # news is a lean, not a rule: trades against it only if the
+      against_bias_confirm: 4      # move holds ~8 min; plus Matt's trailing profit stop
       profit_target_pct: 0
       trail_activate_pct: 25
       trail_pct: 20

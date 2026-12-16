@@ -30,6 +30,8 @@ class Variant:
     confirm_checks: int = 1                   # signal must hold this many passes in a row
     max_premium: float | None = None          # None = the real bot's (compounded) cap
     follow_bias: bool = False                 # only trade in the direction of the morning news read
+    against_bias_confirm: int | None = None   # trade against the news read too, but only if the
+                                              # move holds this many passes (price action wins)
 
     @staticmethod
     def from_dict(d: dict) -> "Variant":
@@ -106,7 +108,10 @@ def sim_step(c: ob.OptConfig, v: Variant, s: State, *, today: dt.date, mins_sinc
         return None
     s.streak = s.streak + 1 if signal == s.streak_signal else 1
     s.streak_signal = signal
-    if s.streak < v.confirm_checks:
+    need = v.confirm_checks
+    if v.against_bias_confirm is not None and bias in ("bullish", "bearish") and not bias_allows(bias, signal):
+        need = max(need, v.against_bias_confirm)
+    if s.streak < need:
         return None
     cv = replace(c, max_premium=v.max_premium if v.max_premium is not None else c.max_premium)
     pick = ob.pick_contract(cv, spot, quotes, today, "C" if signal == "call" else "P")

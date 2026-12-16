@@ -111,3 +111,19 @@ def test_news_bias_filters_direction(c):
     shadow.sim_step(c, v, s2, today=TODAY, mins_since_open=40, mins_to_close=350, spot=695.0,
                     signal="call", quotes={SYM: (0.2, 0.22)}, bias=None)
     assert s2.position is None
+
+
+def test_news_lean_allows_against_bias_with_confirmation(c):
+    v = shadow.Variant("lean", against_bias_confirm=3)
+    s = shadow.State()
+    for m in (40, 42):
+        shadow.sim_step(c, v, s, today=TODAY, mins_since_open=m, mins_to_close=390 - m, spot=695.0,
+                        signal="call", quotes={SYM: (0.2, 0.22)}, bias="bearish")
+    assert s.position is None
+    shadow.sim_step(c, v, s, today=TODAY, mins_since_open=44, mins_to_close=346, spot=695.0,
+                    signal="call", quotes={SYM: (0.2, 0.22)}, bias="bearish")
+    assert s.position is not None
+    s2 = shadow.State()
+    shadow.sim_step(c, v, s2, today=TODAY, mins_since_open=40, mins_to_close=350, spot=695.0,
+                    signal="call", quotes={SYM: (0.2, 0.22)}, bias="bullish")
+    assert s2.position is not None
