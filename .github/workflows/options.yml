@@ -2,11 +2,9 @@ name: options
 
 on:
   schedule:
-    # One all-day job per morning. The main start is a daily scheduled task that
-    # dispatches this at 9:52am ET; these are backups (9:55 ET winter / summer).
-    # A second start just waits, then finds the day's work done and exits.
-    - cron: "55 14 * * 1-5"
-    - cron: "55 13 * * 1-5"
+    # One all-day job per morning, started by a daily scheduled task at 9:52am ET
+    # (it passes the news bias). No morning cron backup: a queued cron run would
+    # cancel the pending dispatched one and drop its bias input.
     # Afternoon backups in case the morning job died: they run the close-out.
     - cron: "5 20 * * 1-5"
     - cron: "5 19 * * 1-5"
