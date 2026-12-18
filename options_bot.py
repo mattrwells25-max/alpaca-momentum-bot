@@ -285,9 +285,7 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
         after=dt.datetime.combine(today, dt.time(), tzinfo=dt.timezone.utc)))
     # One attempt a day: a buy that was cancelled unfilled still counts, so the bot
     # never chases the move later at a worse price.
-    entered_today = any((o.client_order_id or "").startswith(f"opt-buy-{today}")
-                        and (float(o.filled_qty or 0) > 0 or str(o.status.value) != "open")
-                        for o in day_orders)
+    entered_today = any((o.client_order_id or "").startswith(f"opt-buy-{today}") for o in day_orders)
 
     keys = stock_bot.keys()
     signal, contract, spot = None, None, None
