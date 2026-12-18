@@ -99,6 +99,10 @@ options:
       time_stop_gain_pct: 10
     - name: closer_to_money        # pay up to $1.00 for a contract nearer SPY's price
       max_premium: 1.00
+    - name: confirm_closer         # added Dec 18: the two best ideas so far combined
+      entry_after_open_min: 60
+      confirm_checks: 3
+      max_premium: 1.00
     - name: news_bias              # only trade the direction Claude's pre-market news read favors
       follow_bias: true
     - name: news_lean_trailing     # news is a lean, not a rule: trades against it only if the
