@@ -69,6 +69,7 @@ class OptConfig:
     stop_loss_pct: float
     close_before_close_min: int
     cancel_unfilled_after_min: int
+    mode: str = "paper"   # options can go live on their own; the stock half stays paper
     compound: bool = False
     risk_per_trade_pct: float = 60.0
     max_premium_cap: float = 1.00
@@ -89,10 +90,13 @@ class OptConfig:
             stop_loss_pct=float(o["stop_loss_pct"]),
             close_before_close_min=int(o.get("close_before_close_min", 30)),
             cancel_unfilled_after_min=int(o.get("cancel_unfilled_after_min", 15)),
+            mode=str(o.get("mode", "paper")),
             compound=bool(o.get("compound", False)),
             risk_per_trade_pct=float(o.get("risk_per_trade_pct", 60)),
             max_premium_cap=float(o.get("max_premium_cap", 1.00)),
         )
+        if c.mode not in ("paper", "live"):
+            raise ValueError("options.mode must be 'paper' or 'live'")
         if c.max_premium * 100 > c.budget:
             raise ValueError("options budget can't cover one contract at max_premium")
         return c
@@ -238,6 +242,22 @@ def option_pnl(fills: list[dict], today: dt.date) -> dict:
 
 # ---------------------------------------------------------------- broker ---
 
+def make_opt_client(c: OptConfig):
+    """Trading client for the options half. Live needs options.mode: live, the
+    LIVE_ALPACA_* secrets, and repo variable ALPACA_ALLOW_LIVE=I_UNDERSTAND.
+    Market data always uses the paper keys."""
+    import os
+    from alpaca.trading.client import TradingClient
+    if c.mode == "paper":
+        return TradingClient(*stock_bot.keys(), paper=True)
+    if os.environ.get("ALPACA_ALLOW_LIVE") != "I_UNDERSTAND":
+        sys.exit("Refusing to trade real money: options.mode is 'live' but ALPACA_ALLOW_LIVE is not set.")
+    k, s_ = os.environ.get("LIVE_ALPACA_API_KEY"), os.environ.get("LIVE_ALPACA_SECRET_KEY")
+    if not k or not s_:
+        sys.exit("options.mode is 'live' but LIVE_ALPACA_API_KEY / LIVE_ALPACA_SECRET_KEY are not set")
+    return TradingClient(k, s_, paper=False)
+
+
 def fetch_fills(client) -> list[dict]:
     out, token = [], None
     for _ in range(20):
@@ -320,7 +340,7 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
                        mins_to_close=mins_to_close, position=pos, open_orders=open_orders,
                        entered_today=entered_today, bankroll=bankroll, signal=signal,
                        contract=contract)
-    out = {"time": now.isoformat(timespec="seconds"), "mode": scfg.mode, "dry_run": dry_run,
+    out = {"time": now.isoformat(timespec="seconds"), "mode": c.mode, "dry_run": dry_run,
            "spot": spot, "signal": signal, "position": pos, "bankroll_left": round(bankroll, 2),
            "max_premium_today": c.max_premium,
            "decision": d, "options_report": {k: v for k, v in pnl.items() if k != "history"}}
@@ -405,7 +425,7 @@ def main(argv=None) -> int:
 
     scfg = stock_bot.Config.load(args.config)
     c = OptConfig.load(args.config)
-    client = stock_bot.make_client(scfg)  # enforces the live-money lock
+    client = make_opt_client(c)  # enforces the live-money lock
     root = Path(args.config).resolve().parent
 
     if args.report_only:

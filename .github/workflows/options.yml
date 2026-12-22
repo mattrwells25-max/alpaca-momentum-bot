@@ -28,6 +28,8 @@ jobs:
     env:
       ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      LIVE_ALPACA_API_KEY: ${{ secrets.LIVE_ALPACA_API_KEY }}
+      LIVE_ALPACA_SECRET_KEY: ${{ secrets.LIVE_ALPACA_SECRET_KEY }}
       BOT_KILL_SWITCH: ${{ vars.BOT_KILL_SWITCH }}
       ALPACA_ALLOW_LIVE: ${{ vars.ALPACA_ALLOW_LIVE }}
       BOT_BIAS: ${{ inputs.bias }}

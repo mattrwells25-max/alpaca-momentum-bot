@@ -66,6 +66,7 @@ guardrails:
 # Same-day SPY call/put buying (options_bot.py). Buys only; never writes options.
 options:
   enabled: true
+  mode: paper              # "live" also needs LIVE_ALPACA_* secrets + ALPACA_ALLOW_LIVE=I_UNDERSTAND
   puts_enabled: true       # buy a put instead when SPY is below its open and yesterday's close
   budget: 50               # starting bankroll; bankroll = budget + realized option P&L
   underlying: SPY

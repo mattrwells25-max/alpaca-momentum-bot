@@ -164,3 +164,20 @@ def test_compounding_scales_with_bankroll(c):
 def test_no_compounding_keeps_fixed_cap(c):
     c.compound = False
     assert ob.effective_max_premium(c, 500) == c.max_premium
+
+
+def test_live_options_locked_without_allow(c, monkeypatch):
+    c.mode = "live"
+    monkeypatch.delenv("ALPACA_ALLOW_LIVE", raising=False)
+    monkeypatch.setenv("LIVE_ALPACA_API_KEY", "x")
+    monkeypatch.setenv("LIVE_ALPACA_SECRET_KEY", "y")
+    with pytest.raises(SystemExit, match="Refusing"):
+        ob.make_opt_client(c)
+
+
+def test_live_options_need_live_keys(c, monkeypatch):
+    c.mode = "live"
+    monkeypatch.setenv("ALPACA_ALLOW_LIVE", "I_UNDERSTAND")
+    monkeypatch.delenv("LIVE_ALPACA_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="LIVE_ALPACA"):
+        ob.make_opt_client(c)
