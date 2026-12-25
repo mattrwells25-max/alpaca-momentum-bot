@@ -95,9 +95,6 @@ options:
     - name: wait_for_confirmation  # trade only after 10:30am ET, signal held ~6 minutes
       entry_after_open_min: 60
       confirm_checks: 3
-    - name: time_stop              # sell if not up 10% within 30 minutes
-      time_stop_min: 30
-      time_stop_gain_pct: 10
     - name: closer_to_money        # pay up to $1.00 for a contract nearer SPY's price
       max_premium: 1.00
     - name: confirm_closer         # added Dec 18: the two best ideas so far combined
