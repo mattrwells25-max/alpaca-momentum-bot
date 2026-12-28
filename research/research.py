@@ -1,7 +1,9 @@
 """Read-only market research with OpenBB and GS Quant. Places no orders.
 
-  * OpenBB (free Cboe feed, delayed): SPY option chain, for implied volatility and put/call volume.
-  * GS Quant (offline statistics): realized volatility, RSI and drawdown from Alpaca daily bars.
+  * OpenBB (free Nasdaq calendars): today's US economic events, and earnings in the next
+    7 days for stocks the bot can hold.
+  * Alpaca: SPY implied volatility. OpenBB's own option source, Cboe, refuses GitHub's servers.
+  * GS Quant (offline statistics): realized volatility, RSI and drawdown from daily bars.
 
 The useful comparison for an options buyer is implied vs realized volatility: when implied is
 well above realized, the options cost more than SPY's recent moves would justify.
@@ -13,7 +15,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import math
 import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -21,32 +22,36 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import bot as stock_bot  # noqa: E402
+import options_bot  # noqa: E402
 
 ET = ZoneInfo("America/New_York")
 
 
-def chain_summary(rows: list[dict], spot: float, today: dt.date) -> dict:
-    """rows: option chain records. Uses the nearest expiry after today: same-day
-    implied volatility is unreliable, especially after the close."""
-    def day(r):
-        return dt.date.fromisoformat(str(r["expiration"])[:10])
-    later = [r for r in rows if day(r) > today]
-    if not later:
-        raise ValueError("no expiries after today in the chain")
-    exp = min(day(r) for r in later)
-    near = [r for r in later if day(r) == exp]
-    priced = [r for r in near if (r.get("implied_volatility") or 0) > 0
-              and not math.isnan(r["implied_volatility"])]
-    if not priced:
+def atm_implied_vol(ivs: dict[str, float | None], spot: float) -> dict:
+    """ivs: option symbol -> implied volatility. Averages the call and put nearest the
+    price at the earliest expiry given."""
+    parsed = [(options_bot.parse_occ(s), v) for s, v in ivs.items() if v and v > 0]
+    parsed = [(p, v) for p, v in parsed if p]
+    if not parsed:
         raise ValueError("no implied volatility in the chain")
-    strike = min({r["strike"] for r in priced}, key=lambda k: abs(k - spot))
-    ivs = [r["implied_volatility"] for r in priced if r["strike"] == strike]
-    vol = {t: sum(int(r.get("volume") or 0) for r in near if str(r["option_type"]).lower() == t)
-           for t in ("call", "put")}
-    return {"expiry": exp.isoformat(), "atm_strike": strike,
-            "implied_vol_pct": round(sum(ivs) / len(ivs) * 100, 1),
-            "put_call_volume": round(vol["put"] / vol["call"], 2) if vol["call"] else None,
-            "contracts": len(rows)}
+    exp = min(p[1] for p, _ in parsed)
+    near = [(p[3], v) for p, v in parsed if p[1] == exp]
+    strike = min({k for k, _ in near}, key=lambda k: abs(k - spot))
+    vals = [v for k, v in near if k == strike]
+    return {"expiry": str(exp), "atm_strike": strike,
+            "implied_vol_pct": round(sum(vals) / len(vals) * 100, 1)}
+
+
+def us_events(rows: list[dict]) -> list[dict]:
+    keep = ("event", "consensus", "previous", "actual")
+    return [{k: str(r[k]) for k in keep if r.get(k) not in (None, "") and r[k] == r[k]}
+            for r in rows if str(r.get("country")) in ("United States", "US", "USA")]
+
+
+def held_earnings(rows: list[dict], universe: list[str]) -> list[dict]:
+    names = {u.replace(".", "").replace("/", "") for u in universe}
+    return [{"symbol": r["symbol"], "date": str(r["report_date"])[:10], "when": str(r.get("reporting_time"))}
+            for r in rows if str(r["symbol"]).replace(".", "").replace("/", "") in names]
 
 
 def stats(closes: dict[dt.date, float]) -> dict:
@@ -90,16 +95,28 @@ def main(argv=None) -> int:
         result["errors"]["gs_quant"] = f"{type(e).__name__}: {e}"
     try:
         from openbb import obb
-        rows = obb.cboe.options.chains(symbol="SPY").to_dataframe().to_dict("records")
-        spot = closes["SPY"][max(closes["SPY"])]
-        result["openbb_spy_options"] = chain_summary(rows, spot, now.date())
+        cal = obb.nasdaq.economy.calendar(start_date=now.date(), end_date=now.date())
+        result["us_events_today"] = us_events(cal.to_dataframe().reset_index().to_dict("records"))
+        earn = obb.nasdaq.equity.calendar.earnings(start_date=now.date(), end_date=now.date() + dt.timedelta(days=7))
+        result["earnings_next_7_days"] = held_earnings(earn.to_dataframe().reset_index().to_dict("records"), cfg.universe)
     except Exception as e:
         result["errors"]["openbb"] = f"{type(e).__name__}: {e}"
-
-    if "openbb_spy_options" in result and "SPY" in result.get("gs_quant", {}):
-        iv = result["openbb_spy_options"]["implied_vol_pct"]
+    try:
+        from alpaca.data.enums import OptionsFeed
+        from alpaca.data.historical.option import OptionHistoricalDataClient
+        from alpaca.data.requests import OptionChainRequest
+        # Starts tomorrow: implied volatility is unreliable on the day an option expires.
+        chain = OptionHistoricalDataClient(*stock_bot.keys()).get_option_chain(OptionChainRequest(
+            underlying_symbol="SPY", feed=OptionsFeed.INDICATIVE,
+            expiration_date_gte=now.date() + dt.timedelta(days=1),
+            expiration_date_lte=now.date() + dt.timedelta(days=5)))
+        spot = closes["SPY"][max(closes["SPY"])]
+        atm = atm_implied_vol({s: o.implied_volatility for s, o in chain.items()}, spot)
         rv = result["gs_quant"]["SPY"]["realized_vol_22d_pct"]
-        result["spy_options_look"] = {"read": price_read(iv, rv), "implied": iv, "realized": rv}
+        result["spy_options"] = {**atm, "realized_vol_22d_pct": rv,
+                                 "read": price_read(atm["implied_vol_pct"], rv)}
+    except Exception as e:
+        result["errors"]["spy_options"] = f"{type(e).__name__}: {e}"
 
     Path(args.out).write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))

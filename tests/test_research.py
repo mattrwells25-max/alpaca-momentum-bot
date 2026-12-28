@@ -7,27 +7,24 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research"))
 import research  # noqa: E402
 
-TODAY = dt.date(2026, 12, 28)
-
-
-def row(exp, strike, kind, iv, volume=10):
-    return {"expiration": exp, "strike": strike, "option_type": kind, "implied_volatility": iv, "volume": volume}
-
-
-def test_chain_uses_next_expiry_and_nearest_strike():
-    rows = [row("2026-12-28", 700, "call", 0.9), row("2026-12-29", 700, "call", 0.20),
-            row("2026-12-29", 700, "put", 0.22, 30), row("2026-12-29", 710, "call", 0.5),
-            row("2026-12-30", 700, "call", 0.7)]
-    r = research.chain_summary(rows, 701, TODAY)
-    assert r["expiry"] == "2026-12-29" and r["atm_strike"] == 700
-    assert r["implied_vol_pct"] == 21.0 and r["put_call_volume"] == 1.5
-
-
-def test_chain_without_data_fails():
+def test_atm_implied_vol_uses_first_expiry_and_nearest_strike():
+    r = research.atm_implied_vol({"SPY261229C00700000": 0.20, "SPY261229P00700000": 0.22,
+                                  "SPY261229C00710000": 0.50, "SPY261229C00701000": None,
+                                  "SPY261230C00700000": 0.70}, 701)
+    assert r["atm_strike"] == 700 and r["implied_vol_pct"] == 21.0
     with pytest.raises(ValueError):
-        research.chain_summary([row("2026-12-28", 700, "call", 0.2)], 700, TODAY)
-    with pytest.raises(ValueError):
-        research.chain_summary([row("2026-12-29", 700, "call", 0)], 700, TODAY)
+        research.atm_implied_vol({"SPY261229C00700000": None}, 700)
+
+
+def test_us_events_only():
+    rows = [{"country": "United States", "event": "CPI", "consensus": "3%", "actual": None},
+            {"country": "Japan", "event": "GDP"}]
+    assert research.us_events(rows) == [{"event": "CPI", "consensus": "3%"}]
+
+
+def test_held_earnings_matches_class_shares():
+    rows = [{"symbol": "BRK/B", "report_date": "2027-01-04"}, {"symbol": "EZGO", "report_date": "2027-01-04"}]
+    assert [r["symbol"] for r in research.held_earnings(rows, ["BRK.B", "AAPL"])] == ["BRK/B"]
 
 
 def test_price_read():
