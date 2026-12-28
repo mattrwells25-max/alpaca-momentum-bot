@@ -24,6 +24,7 @@ Promotion protocol (anti-overfitting):
 | 6 | news_bias | 2026-12-17 | testing |
 | 7 | news_lean_trailing | 2026-12-17 | testing |
 | 8 | confirm_closer | 2026-12-21 | testing |
+| 9 | market_odds | 2026-12-29 | testing |
 
 ## Review 2026-12-25 (week Dec 21-24)
 Real paper bot: +18, -23, -16, no trade on the early close. -$21 on a $68 start (-31%). Go-live bar (+25%) not met.

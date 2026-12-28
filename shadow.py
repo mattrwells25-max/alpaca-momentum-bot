@@ -32,6 +32,8 @@ class Variant:
     follow_bias: bool = False                 # only trade in the direction of the morning news read
     against_bias_confirm: int | None = None   # trade against the news read too, but only if the
                                               # move holds this many passes (price action wins)
+    min_odds_pct: float | None = None         # skip contracts the option market itself gives less
+                                              # than this % chance of finishing in the money
 
     @staticmethod
     def from_dict(d: dict) -> "Variant":
@@ -92,7 +94,8 @@ def sim_step(c: ob.OptConfig, v: Variant, s: State, *, today: dt.date, mins_sinc
             pnl = round((exit_px - p["entry"]) * 100, 2)
             s.trades.append({"date": str(today), "symbol": p["symbol"], "entry": p["entry"],
                              "exit": exit_px, "peak": p["peak"], "why": why, "pnl": pnl,
-                             "return_pct": round((exit_px / p["entry"] - 1) * 100, 1)})
+                             "return_pct": round((exit_px / p["entry"] - 1) * 100, 1),
+                             "odds": p.get("odds")})
             s.position = None
             return f"{v.name}: sold {p['symbol']} at ${exit_px:.2f} ({why}, {pnl:+.0f})"
         return None
@@ -118,9 +121,13 @@ def sim_step(c: ob.OptConfig, v: Variant, s: State, *, today: dt.date, mins_sinc
     if not pick:
         return None
     sym, ask = pick
-    s.position = {"symbol": sym, "entry": ask, "peak": quotes[sym][0], "since_min": mins_since_open}
+    odds = ob.implied_odds(quotes, sym)
+    if v.min_odds_pct is not None and (odds is None or odds < v.min_odds_pct):
+        return None
+    s.position = {"symbol": sym, "entry": ask, "peak": quotes[sym][0], "since_min": mins_since_open,
+                  "odds": odds}
     s.traded_today = True
-    return f"{v.name}: bought {sym} at ${ask:.2f}"
+    return f"{v.name}: bought {sym} at ${ask:.2f}" + (f" (market odds {odds:.0f}%)" if odds is not None else "")
 
 
 def done(c: ob.OptConfig, v: Variant, s: State, mins_since_open: float) -> bool:

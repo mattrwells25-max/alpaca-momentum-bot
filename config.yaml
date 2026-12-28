@@ -95,6 +95,9 @@ options:
     - name: wait_for_confirmation  # trade only after 10:30am ET, signal held ~6 minutes
       entry_after_open_min: 60
       confirm_checks: 3
+    - name: market_odds            # added Dec 28 (Matt's video): only buy when the option
+      min_odds_pct: 25             # market itself gives 25%+ odds of finishing in the money
+      max_premium: 1.00
     - name: closer_to_money        # pay up to $1.00 for a contract nearer SPY's price
       max_premium: 1.00
     - name: confirm_closer         # added Dec 18: the two best ideas so far combined

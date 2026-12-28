@@ -149,6 +149,38 @@ def pick_contract(c: OptConfig, spot: float, quotes: dict[str, tuple[float, floa
     return best
 
 
+def implied_odds(quotes: dict[str, tuple[float, float]], symbol: str) -> float | None:
+    """Market-implied chance (0-100) that this option finishes in the money today.
+
+    Breeden-Litzenberger (1978), the method in NY Fed Staff Report 677: the price
+    difference between two neighbouring strikes, divided by the gap between them, is
+    the risk-neutral probability the underlying finishes past them. Uses quote mids.
+    Calls: (C(K) - C(K_next_up)) / gap.  Puts: (P(K) - P(K_next_down)) / gap.
+    """
+    me = parse_occ(symbol)
+    if not me or symbol not in quotes:
+        return None
+    und, exp, cp, k = me
+    mids = {}
+    for sym, (bid, ask) in quotes.items():
+        o = parse_occ(sym)
+        if o and o[0] == und and o[1] == exp and o[2] == cp and ask > 0:
+            mids[o[3]] = (bid + ask) / 2
+    if cp == "C":
+        nxt = [x for x in mids if x > k]
+        if not nxt:
+            return None
+        k2 = min(nxt)
+        prob = (mids[k] - mids[k2]) / (k2 - k)
+    else:
+        nxt = [x for x in mids if x < k]
+        if not nxt:
+            return None
+        k2 = max(nxt)
+        prob = (mids[k] - mids[k2]) / (k - k2)
+    return round(min(1.0, max(0.0, prob)) * 100, 1)
+
+
 def decide_options(c: OptConfig, *, kill: bool, market_open: bool, mins_since_open: float,
                    mins_to_close: float, position: dict | None, open_orders: list[dict],
                    entered_today: bool, bankroll: float, signal: str | None,
@@ -340,6 +372,8 @@ def step(client, c: OptConfig, scfg, kill: bool, dry_run: bool) -> tuple[dict, b
                        mins_to_close=mins_to_close, position=pos, open_orders=open_orders,
                        entered_today=entered_today, bankroll=bankroll, signal=signal,
                        contract=contract)
+    if d["action"] == "buy" and contract:  # log only: what the option market says our odds are
+        d["implied_odds_pct"] = implied_odds(quotes, contract[0])
     out = {"time": now.isoformat(timespec="seconds"), "mode": c.mode, "dry_run": dry_run,
            "spot": spot, "signal": signal, "position": pos, "bankroll_left": round(bankroll, 2),
            "max_premium_today": c.max_premium,

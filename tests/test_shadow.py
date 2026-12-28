@@ -127,3 +127,25 @@ def test_news_lean_allows_against_bias_with_confirmation(c):
     shadow.sim_step(c, v, s2, today=TODAY, mins_since_open=40, mins_to_close=350, spot=695.0,
                     signal="call", quotes={SYM: (0.2, 0.22)}, bias="bullish")
     assert s2.position is not None
+
+
+def test_implied_odds_from_neighbouring_strikes():
+    c1, c2 = f"SPY{TODAY:%y%m%d}C00697000", f"SPY{TODAY:%y%m%d}C00698000"
+    p1, p2 = f"SPY{TODAY:%y%m%d}P00693000", f"SPY{TODAY:%y%m%d}P00692000"
+    q = {c1: (0.29, 0.31), c2: (0.09, 0.11), p1: (0.24, 0.26), p2: (0.14, 0.16)}
+    assert ob.implied_odds(q, c1) == 20.0   # (0.30 - 0.10) / 1
+    assert ob.implied_odds(q, p1) == 10.0   # (0.25 - 0.15) / 1
+    assert ob.implied_odds(q, c2) is None   # no strike above to compare with
+
+
+def test_min_odds_variant_skips_long_shots(c):
+    up = f"SPY{TODAY:%y%m%d}C00698000"
+    v, s = shadow.Variant("odds", min_odds_pct=25), shadow.State()
+    q = {SYM: (0.20, 0.22), up: (0.09, 0.11)}   # market odds about 11%
+    assert shadow.sim_step(c, v, s, today=TODAY, mins_since_open=40, mins_to_close=350,
+                           spot=695.0, signal="call", quotes=q) is None
+    q = {SYM: (0.40, 0.42), up: (0.09, 0.11)}   # about 31%
+    c2 = ob.OptConfig(**{**c.__dict__, "max_premium": 1.0})
+    note = shadow.sim_step(c2, v, s, today=TODAY, mins_since_open=40, mins_to_close=350,
+                           spot=695.0, signal="call", quotes=q)
+    assert note and "market odds 31%" in note
