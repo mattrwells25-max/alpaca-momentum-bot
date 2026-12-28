@@ -1,6 +1,6 @@
 """Read-only market research with OpenBB and GS Quant. Places no orders.
 
-  * OpenBB (free Nasdaq calendars): today's US economic events, and earnings in the next
+  * OpenBB (free Nasdaq calendars): US economic events today and the next 2 days, and earnings in the next
     7 days for stocks the bot can hold.
   * Alpaca: SPY implied volatility. OpenBB's own option source, Cboe, refuses GitHub's servers.
   * GS Quant (offline statistics): realized volatility, RSI and drawdown from daily bars.
@@ -43,9 +43,12 @@ def atm_implied_vol(ivs: dict[str, float | None], spot: float) -> dict:
 
 
 def us_events(rows: list[dict]) -> list[dict]:
-    keep = ("event", "consensus", "previous", "actual")
-    return [{k: str(r[k]) for k in keep if r.get(k) not in (None, "") and r[k] == r[k]}
-            for r in rows if str(r.get("country")) in ("United States", "US", "USA")]
+    keep = ("date", "event", "consensus", "previous", "actual")
+
+    def is_us(r):
+        return str(r.get("country")).strip().lower().replace("_", " ") in ("united states", "us", "usa")
+    return [{k: str(r[k]).strip() for k in keep if r.get(k) is not None and str(r[k]).strip() not in ("", "nan")}
+            for r in rows if is_us(r)]
 
 
 def held_earnings(rows: list[dict], universe: list[str]) -> list[dict]:
@@ -95,10 +98,14 @@ def main(argv=None) -> int:
         result["errors"]["gs_quant"] = f"{type(e).__name__}: {e}"
     try:
         from openbb import obb
-        cal = obb.nasdaq.economy.calendar(start_date=now.date(), end_date=now.date())
-        result["us_events_today"] = us_events(cal.to_dataframe().reset_index().to_dict("records"))
+        cal = obb.nasdaq.economy.calendar(start_date=now.date(), end_date=now.date() + dt.timedelta(days=2))
+        events = cal.to_dataframe().reset_index().to_dict("records")
+        result["us_events_next_2_days"] = us_events(events)
+        result["scanned"] = {"events": len(events), "countries": sorted({str(e.get("country")) for e in events})}
         earn = obb.nasdaq.equity.calendar.earnings(start_date=now.date(), end_date=now.date() + dt.timedelta(days=7))
-        result["earnings_next_7_days"] = held_earnings(earn.to_dataframe().reset_index().to_dict("records"), cfg.universe)
+        reports = earn.to_dataframe().reset_index().to_dict("records")
+        result["earnings_next_7_days"] = held_earnings(reports, cfg.universe)
+        result["scanned"]["earnings"] = len(reports)
     except Exception as e:
         result["errors"]["openbb"] = f"{type(e).__name__}: {e}"
     try:

@@ -18,8 +18,9 @@ def test_atm_implied_vol_uses_first_expiry_and_nearest_strike():
 
 def test_us_events_only():
     rows = [{"country": "United States", "event": "CPI", "consensus": "3%", "actual": None},
+            {"country": "united_states", "event": "Jobs", "consensus": float("nan")},
             {"country": "Japan", "event": "GDP"}]
-    assert research.us_events(rows) == [{"event": "CPI", "consensus": "3%"}]
+    assert research.us_events(rows) == [{"event": "CPI", "consensus": "3%"}, {"event": "Jobs"}]
 
 
 def test_held_earnings_matches_class_shares():

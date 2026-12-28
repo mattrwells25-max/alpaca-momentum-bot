@@ -31,7 +31,7 @@ output is the `premarket` artifact on each run of the `premarket` workflow.
 The `research` workflow (Actions > research > Run workflow) uses outside tools to inform
 decisions. It places no orders, and the trading jobs don't depend on it.
 
-- **OpenBB:** today's US economic events and upcoming earnings for the bot's stocks.
+- **OpenBB:** US economic events over the next 2 days and upcoming earnings for the bot's stocks.
 - **GS Quant:** volatility, RSI and drawdown per stock, and whether SPY options look cheap or
   expensive against SPY's recent moves. Its pricing models need a Goldman Sachs client login, so
   only its offline statistics are used.
