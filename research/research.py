@@ -1,6 +1,6 @@
 """Read-only market research with OpenBB and GS Quant. Places no orders.
 
-  * OpenBB (free Nasdaq calendars): US economic events today and the next 2 days, and earnings in the next
+  * OpenBB (free Nasdaq calendars): US economic events today and tomorrow, and earnings in the next
     7 days for stocks the bot can hold.
   * Alpaca: SPY implied volatility. OpenBB's own option source, Cboe, refuses GitHub's servers.
   * GS Quant (offline statistics): realized volatility, RSI and drawdown from daily bars.
@@ -42,13 +42,41 @@ def atm_implied_vol(ivs: dict[str, float | None], spot: float) -> dict:
             "implied_vol_pct": round(sum(vals) / len(vals) * 100, 1)}
 
 
-def us_events(rows: list[dict]) -> list[dict]:
-    keep = ("date", "event", "consensus", "previous", "actual")
+def feed_days(today: dt.date) -> tuple[list[dt.date], list[dt.date]]:
+    """Nasdaq files each day's events under the NEXT date (checked Dec 28, 2026: that day's
+    trade data and 2-year auction, already with results, were labelled Dec 29). Returns the
+    feed dates to request for today and tomorrow, and the weekdays that can't be fetched:
+    OpenBB skips weekend feed dates, so Friday's events (filed under Saturday) are missing."""
+    wanted = [d for d in (today, today + dt.timedelta(days=1)) if d.weekday() < 5]
+    ask = [d + dt.timedelta(days=1) for d in wanted if d.weekday() != 4]
+    return ask, [d for d in wanted if d.weekday() == 4]
 
-    def is_us(r):
-        return str(r.get("country")).strip().lower().replace("_", " ") in ("united states", "us", "usa")
-    return [{k: str(r[k]).strip() for k in keep if r.get(k) is not None and str(r[k]).strip() not in ("", "nan")}
-            for r in rows if is_us(r)]
+
+def us_events(rows: list[dict], now: dt.datetime) -> list[dict]:
+    """US events with the feed's one-day date shift undone. now: naive Eastern time."""
+    out = []
+    for r in rows:
+        if str(r.get("country")).strip().lower().replace("_", " ") not in ("united states", "us", "usa"):
+            continue
+        when = dt.datetime.fromisoformat(str(r["date"])[:19]) - dt.timedelta(days=1)
+        e = {"time_et": when.isoformat(sep=" ", timespec="minutes"), "event": str(r["event"]).strip()}
+        for k in ("consensus", "previous", "actual"):
+            v = str(r.get(k)).strip()
+            if v not in ("", "-", "nan", "None"):
+                e[k] = v
+        if "actual" in e and when.date() > now.date():
+            raise ValueError(f"{e['event']} has a result before its date: the feed's date labels changed")
+        out.append(e)
+    return sorted(out, key=lambda e: e["time_et"])
+
+
+def retry(call, tries: int = 3):
+    for i in range(tries):
+        try:
+            return call().to_dataframe().reset_index().to_dict("records")
+        except Exception:
+            if i == tries - 1:
+                raise
 
 
 def held_earnings(rows: list[dict], universe: list[str]) -> list[dict]:
@@ -96,18 +124,23 @@ def main(argv=None) -> int:
         result["gs_quant"] = {s: stats(c) for s, c in sorted(closes.items()) if len(c) > 30}
     except Exception as e:
         result["errors"]["gs_quant"] = f"{type(e).__name__}: {e}"
+    from openbb import obb
     try:
-        from openbb import obb
-        cal = obb.nasdaq.economy.calendar(start_date=now.date(), end_date=now.date() + dt.timedelta(days=2))
-        events = cal.to_dataframe().reset_index().to_dict("records")
-        result["us_events_next_2_days"] = us_events(events)
-        result["scanned"] = {"events": len(events), "countries": sorted({str(e.get("country")) for e in events})}
-        earn = obb.nasdaq.equity.calendar.earnings(start_date=now.date(), end_date=now.date() + dt.timedelta(days=7))
-        reports = earn.to_dataframe().reset_index().to_dict("records")
-        result["earnings_next_7_days"] = held_earnings(reports, cfg.universe)
-        result["scanned"]["earnings"] = len(reports)
+        ask, missing = feed_days(now.date())
+        events = retry(lambda: obb.nasdaq.economy.calendar(start_date=ask[0], end_date=ask[-1])) if ask else []
+        result["us_events_today_and_tomorrow"] = us_events(events, now.replace(tzinfo=None))
+        result["events_scanned"] = len(events)
+        if missing:
+            result["events_unavailable_for"] = [d.isoformat() for d in missing]
     except Exception as e:
-        result["errors"]["openbb"] = f"{type(e).__name__}: {e}"
+        result["errors"]["openbb_events"] = f"{type(e).__name__}: {e}"
+    try:
+        reports = retry(lambda: obb.nasdaq.equity.calendar.earnings(
+            start_date=now.date(), end_date=now.date() + dt.timedelta(days=7)))
+        result["earnings_next_7_days"] = held_earnings(reports, cfg.universe)
+        result["earnings_scanned"] = len(reports)
+    except Exception as e:
+        result["errors"]["openbb_earnings"] = f"{type(e).__name__}: {e}"
     try:
         from alpaca.data.enums import OptionsFeed
         from alpaca.data.historical.option import OptionHistoricalDataClient

@@ -16,11 +16,23 @@ def test_atm_implied_vol_uses_first_expiry_and_nearest_strike():
         research.atm_implied_vol({"SPY261229C00700000": None}, 700)
 
 
-def test_us_events_only():
-    rows = [{"country": "United States", "event": "CPI", "consensus": "3%", "actual": None},
-            {"country": "united_states", "event": "Jobs", "consensus": float("nan")},
-            {"country": "Japan", "event": "GDP"}]
-    assert research.us_events(rows) == [{"event": "CPI", "consensus": "3%"}, {"event": "Jobs"}]
+def test_us_events_undoes_the_feeds_date_shift():
+    now = dt.datetime(2026, 12, 28, 19)
+    rows = [{"country": "United States", "date": "2026-12-29 08:30:00", "event": "Trade", "actual": "-162.70B"},
+            {"country": "united_states", "date": "2026-12-30 09:00:00", "event": "HPI", "actual": "-", "consensus": float("nan")},
+            {"country": "Japan", "date": "2026-12-29 08:30:00", "event": "GDP"}]
+    assert research.us_events(rows, now) == [
+        {"time_et": "2026-12-28 08:30", "event": "Trade", "actual": "-162.70B"},
+        {"time_et": "2026-12-29 09:00", "event": "HPI"}]
+    with pytest.raises(ValueError):   # a result for a future day means the shift is wrong
+        research.us_events([{**rows[1], "actual": "1%"}], now)
+
+
+def test_feed_days():
+    d = dt.date
+    assert research.feed_days(d(2026, 12, 28)) == ([d(2026, 12, 29), d(2026, 12, 30)], [])
+    assert research.feed_days(d(2026, 12, 31)) == ([d(2027, 1, 1)], [d(2027, 1, 1)])
+    assert research.feed_days(d(2027, 1, 1)) == ([], [d(2027, 1, 1)])
 
 
 def test_held_earnings_matches_class_shares():
