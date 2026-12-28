@@ -26,6 +26,22 @@ volume, trend and news across the stock universe plus a watch list, and lists po
 for the open and gap-downs to avoid. It's read-only: it suggests and never trades. Its
 output is the `premarket` artifact on each run of the `premarket` workflow.
 
+## Research tools (read-only)
+
+The `research` workflow (Actions > research > Run workflow) uses outside tools to inform
+decisions. It places no orders, and the trading jobs don't depend on it.
+
+- **OpenBB:** US economic events today and tomorrow (not Fridays), and upcoming earnings for the bot's stocks.
+- **GS Quant:** volatility, RSI and drawdown per stock, and whether SPY options look cheap or
+  expensive against SPY's recent moves. Its pricing models need a Goldman Sachs client login, so
+  only its offline statistics are used.
+- **Alpaca MCP server** (`.mcp.json`): lets Claude look up Alpaca market data directly. Set to
+  paper and data-only toolsets, so it can't place orders.
+- **TradingAgents:** AI research agents. Type a question when running the workflow. Needs
+  `TAURIC_API_KEY` or `ANTHROPIC_API_KEY` in repo secrets, which bills that account.
+- **Jane Street's Socratic tutor** (`.claude/skills/socratic-tutor`): a teaching skill, not a
+  trading one. Ask Claude "teach me options".
+
 ## Where it runs
 
 GitHub Actions in a private repo. Stocks run every weekday at 15:30 UTC
