@@ -1,23 +1,25 @@
-import datetime as dt, os
-from concurrent.futures import ThreadPoolExecutor
-from openbb import obb
-t=dt.date(2026,12,28); e=t+dt.timedelta(days=7)
-F={
-"nasdaq.economy.calendar":lambda:obb.nasdaq.economy.calendar(start_date=t,end_date=e),
-"nasdaq.earnings":lambda:obb.nasdaq.equity.calendar.earnings(start_date=t,end_date=e),
-"nasdaq.options":lambda:obb.nasdaq.options.chains(symbol="SPY"),
-"finra.short":lambda:obb.finra.equity.shorts.short_interest(symbol="AAPL"),
-"news.company":lambda:obb.news.company(symbol="AAPL"),
+import subprocess, sys
+S={
+"ecocal":'obb.nasdaq.economy.calendar(start_date="2026-12-29",end_date="2027-01-05")',
+"earn":'obb.nasdaq.equity.calendar.earnings(start_date="2026-12-29",end_date="2027-01-05")',
+"nqopt":'obb.nasdaq.options.chains(symbol="SPY")',
+"short":'obb.finra.equity.shorts.short_interest(symbol="AAPL")',
+"news":'obb.news.company(symbol="AAPL")',
+"rates":'obb.federal_reserve.treasury_rates(start_date="2026-12-15")',
+"effr":'obb.federal_reserve.ny.effr(start_date="2026-12-15")',
+"sec":'obb.sec.equity.shorts.fails_to_deliver(symbol="AAPL")',
 }
-def go(k):
-    try:
-        d=F[k]().to_dataframe(); return f"OK {k} {d.shape} {list(d.columns)}\n{d.head(3).to_string()[:900]}"
-    except Exception as x: return f"FAIL {k} {type(x).__name__} {str(x)[:250]}"
-with ThreadPoolExecutor(5) as p:
-    for r in p.map(go,F): print(r,flush=True)
-from alpaca.data.historical.option import OptionHistoricalDataClient
-from alpaca.data.requests import OptionChainRequest
-from alpaca.data.enums import OptionsFeed
-c=OptionHistoricalDataClient(os.environ["ALPACA_API_KEY"],os.environ["ALPACA_SECRET_KEY"]).get_option_chain(OptionChainRequest(underlying_symbol="SPY",feed=OptionsFeed.INDICATIVE,expiration_date_gte=t+dt.timedelta(days=1),expiration_date_lte=e))
+ALP='''
+import os,datetime as dt
+from alpaca.data.historical.option import OptionHistoricalDataClient as C
+from alpaca.data.requests import OptionChainRequest as Q
+from alpaca.data.enums import OptionsFeed as F
+c=C(os.environ["ALPACA_API_KEY"],os.environ["ALPACA_SECRET_KEY"]).get_option_chain(Q(underlying_symbol="SPY",feed=F.INDICATIVE,expiration_date_gte=dt.date(2026,12,29),expiration_date_lte=dt.date(2026,12,30)))
 v=[(k,s.implied_volatility) for k,s in c.items() if s.implied_volatility]
-print("alpaca chain",len(c),"with iv",len(v),v[:3])
+print("OK",len(c),"with iv",len(v),v[len(v)//2:len(v)//2+3])
+'''
+P={"alpaca":subprocess.Popen([sys.executable,"-c",ALP],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)}
+for k,e in S.items():
+    P[k]=subprocess.Popen(["timeout","50",sys.executable,"-c",f"from openbb import obb\nd={e}\nd=d.to_dataframe()\nprint('OK',d.shape,list(d.columns)[:14]);print(d.tail(2).to_string()[:500])"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+for k,p in P.items():
+    o=p.communicate()[0]; print("##",k,"exit",p.returncode,o[-900:],flush=True)
