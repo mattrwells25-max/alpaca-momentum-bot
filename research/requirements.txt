@@ -1,0 +1,7 @@
+# Research tools only. Kept apart from the bot's requirements.txt so they can't break trading.
+# alpaca-mcp-server is not here: it needs a different fastmcp than openbb, so it runs through uvx.
+openbb==5.0.0
+gs-quant==2.5.1
+alpaca-py>=0.45,<1
+pyyaml>=6
+pytest>=8

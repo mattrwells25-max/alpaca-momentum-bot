@@ -1,0 +1,64 @@
+name: research
+
+# Read-only research with OpenBB, GS Quant, Alpaca's MCP server and TradingAgents.
+# Places no orders and shares nothing with the trading jobs.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: "Optional question for TradingAgents (needs an AI model key in repo secrets)"
+        type: string
+        default: ""
+  push:
+    paths: [research/**, tests/test_research.py, .mcp.json, .github/workflows/research.yml]
+
+concurrency: research
+
+permissions:
+  contents: read
+
+jobs:
+  openbb-gs-quant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: research/requirements.txt }
+      - run: pip install -q -r research/requirements.txt
+      - run: pytest -q tests/test_research.py
+      - run: python research/research.py --out research.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: research, path: research.json, if-no-files-found: ignore }
+
+  alpaca-mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q uv
+      - run: uv run --no-project --with alpaca-mcp-server==2.4.1 python research/check_alpaca_mcp.py
+
+  tradingagents:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TRADINGAGENTS_NO_UPDATE_CHECK: "1"
+      QUESTION: ${{ inputs.question }}
+    steps:
+      - run: npm i -g --ignore-scripts @tauric/tradingagents@1.0.4
+      - run: tradingagents --version
+      - name: Ask the question
+        if: inputs.question != ''
+        run: tradingagents -p "$QUESTION" | tee -a "$GITHUB_STEP_SUMMARY"
